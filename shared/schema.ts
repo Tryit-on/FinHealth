@@ -314,6 +314,35 @@ export type InsertNetWorthSnapshot = z.infer<typeof insertNetWorthSnapshotSchema
 export type NetWorthSnapshot = typeof netWorthSnapshots.$inferSelect;
 
 // ============================================================================
+// NOTIFICATIONS (Budget Alerts & Alerts)
+// ============================================================================
+
+export const notificationTypes = [
+  "budget_exceeded",
+  "budget_warning",
+  "goal_achieved",
+  "debt_reminder",
+] as const;
+
+export const notifications = pgTable("notifications", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  type: text("type").notNull(),
+  message: text("message").notNull(),
+  isRead: boolean("is_read").default(false).notNull(),
+  relatedEntityId: varchar("related_entity_id"), // Reference to budget, goal, debt, etc.
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
+export const insertNotificationSchema = createInsertSchema(notifications).omit({
+  id: true,
+  createdAt: true,
+});
+
+export type InsertNotification = z.infer<typeof insertNotificationSchema>;
+export type Notification = typeof notifications.$inferSelect;
+
+// ============================================================================
 // RELATIONS
 // ============================================================================
 
@@ -326,6 +355,7 @@ export const usersRelations = relations(users, ({ many }) => ({
   aiConversations: many(aiConversations),
   assets: many(assets),
   netWorthSnapshots: many(netWorthSnapshots),
+  notifications: many(notifications),
 }));
 
 export const incomeSourcesRelations = relations(incomeSources, ({ one }) => ({
@@ -380,6 +410,13 @@ export const assetsRelations = relations(assets, ({ one }) => ({
 export const netWorthSnapshotsRelations = relations(netWorthSnapshots, ({ one }) => ({
   user: one(users, {
     fields: [netWorthSnapshots.userId],
+    references: [users.id],
+  }),
+}));
+
+export const notificationsRelations = relations(notifications, ({ one }) => ({
+  user: one(users, {
+    fields: [notifications.userId],
     references: [users.id],
   }),
 }));

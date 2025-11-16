@@ -9,6 +9,7 @@ import {
   aiConversations,
   assets,
   netWorthSnapshots,
+  notifications,
   type User,
   type UpsertUser,
   type IncomeSource,
@@ -27,6 +28,8 @@ import {
   type InsertAsset,
   type NetWorthSnapshot,
   type InsertNetWorthSnapshot,
+  type Notification,
+  type InsertNotification,
 } from "@shared/schema";
 import { db } from "./db";
 import { eq, and, desc, gte, lte, sql } from "drizzle-orm";
@@ -76,6 +79,13 @@ export interface IStorage {
   getNetWorthSnapshots(userId: string): Promise<NetWorthSnapshot[]>;
   createNetWorthSnapshot(snapshot: InsertNetWorthSnapshot): Promise<NetWorthSnapshot>;
   getSnapshotForMonth(userId: string, month: string): Promise<NetWorthSnapshot | undefined>;
+  
+  // Notification operations
+  getNotifications(userId: string): Promise<Notification[]>;
+  getUnreadNotifications(userId: string): Promise<Notification[]>;
+  createNotification(notification: InsertNotification): Promise<Notification>;
+  markNotificationAsRead(id: string, userId: string): Promise<void>;
+  markAllNotificationsAsRead(userId: string): Promise<void>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -355,6 +365,54 @@ export class DatabaseStorage implements IStorage {
         eq(netWorthSnapshots.month, month)
       ));
     return snapshot;
+  }
+
+  // ============================================================================
+  // NOTIFICATION OPERATIONS
+  // ============================================================================
+  
+  async getNotifications(userId: string): Promise<Notification[]> {
+    return await db
+      .select()
+      .from(notifications)
+      .where(eq(notifications.userId, userId))
+      .orderBy(desc(notifications.createdAt));
+  }
+
+  async getUnreadNotifications(userId: string): Promise<Notification[]> {
+    return await db
+      .select()
+      .from(notifications)
+      .where(and(
+        eq(notifications.userId, userId),
+        eq(notifications.isRead, false)
+      ))
+      .orderBy(desc(notifications.createdAt));
+  }
+
+  async createNotification(notification: InsertNotification): Promise<Notification> {
+    const [created] = await db
+      .insert(notifications)
+      .values(notification)
+      .returning();
+    return created;
+  }
+
+  async markNotificationAsRead(id: string, userId: string): Promise<void> {
+    await db
+      .update(notifications)
+      .set({ isRead: true })
+      .where(and(
+        eq(notifications.id, id),
+        eq(notifications.userId, userId)
+      ));
+  }
+
+  async markAllNotificationsAsRead(userId: string): Promise<void> {
+    await db
+      .update(notifications)
+      .set({ isRead: true })
+      .where(eq(notifications.userId, userId));
   }
 }
 

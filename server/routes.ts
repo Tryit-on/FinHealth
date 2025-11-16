@@ -103,6 +103,58 @@ export async function registerRoutes(app: Express): Promise<Server> {
       };
       const validatedData = insertExpenseSchema.parse(requestData);
       const created = await storage.createExpense(validatedData);
+      
+      // Check if this expense exceeds any budget
+      const budgets = await storage.getBudgets(userId);
+      const categoryBudget = budgets.find(b => b.category === created.category);
+      
+      if (categoryBudget) {
+        // Calculate current month spending for this category
+        const expenses = await storage.getExpenses(userId);
+        const now = new Date();
+        const currentMonthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+        const currentMonthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0);
+        
+        const categoryExpenses = expenses.filter(expense => {
+          const expenseDate = new Date(expense.date);
+          return expense.category === created.category &&
+                 expenseDate >= currentMonthStart &&
+                 expenseDate <= currentMonthEnd;
+        });
+        
+        const totalSpent = categoryExpenses.reduce((sum, e) => sum + Number(e.amount), 0);
+        const budgetLimit = Number(categoryBudget.monthlyLimit);
+        const warningThreshold = budgetLimit * (Number(categoryBudget.alertThreshold) / 100);
+        
+        // Check for existing notifications for this budget
+        const existingNotifications = await storage.getNotifications(userId);
+        const hasExceededNotification = existingNotifications.some(
+          n => n.relatedEntityId === categoryBudget.id && n.type === "budget_exceeded" && !n.isRead
+        );
+        const hasWarningNotification = existingNotifications.some(
+          n => n.relatedEntityId === categoryBudget.id && n.type === "budget_warning" && !n.isRead
+        );
+        
+        // Create notification only if one doesn't already exist
+        if (totalSpent >= budgetLimit && !hasExceededNotification) {
+          await storage.createNotification({
+            userId,
+            type: "budget_exceeded",
+            message: `Budget exceeded for ${created.category}! Spent $${totalSpent.toFixed(2)} of $${budgetLimit.toFixed(2)} this month.`,
+            isRead: false,
+            relatedEntityId: categoryBudget.id,
+          });
+        } else if (totalSpent >= warningThreshold && !hasWarningNotification && !hasExceededNotification) {
+          await storage.createNotification({
+            userId,
+            type: "budget_warning",
+            message: `Warning: You've spent $${totalSpent.toFixed(2)} of $${budgetLimit.toFixed(2)} on ${created.category} this month.`,
+            isRead: false,
+            relatedEntityId: categoryBudget.id,
+          });
+        }
+      }
+      
       res.json(created);
     } catch (error) {
       console.error("Error creating expense:", error);
@@ -576,6 +628,55 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (error) {
       console.error("Error generating snapshot:", error);
       res.status(500).json({ message: "Failed to generate snapshot" });
+    }
+  });
+
+  // ========================================================================
+  // NOTIFICATION ROUTES
+  // ========================================================================
+  
+  app.get('/api/notifications', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const notifications = await storage.getNotifications(userId);
+      res.json(notifications);
+    } catch (error) {
+      console.error("Error fetching notifications:", error);
+      res.status(500).json({ message: "Failed to fetch notifications" });
+    }
+  });
+
+  app.get('/api/notifications/unread', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const notifications = await storage.getUnreadNotifications(userId);
+      res.json(notifications);
+    } catch (error) {
+      console.error("Error fetching unread notifications:", error);
+      res.status(500).json({ message: "Failed to fetch unread notifications" });
+    }
+  });
+
+  app.patch('/api/notifications/:id/read', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const { id } = req.params;
+      await storage.markNotificationAsRead(id, userId);
+      res.json({ message: "Notification marked as read" });
+    } catch (error) {
+      console.error("Error marking notification as read:", error);
+      res.status(500).json({ message: "Failed to mark notification as read" });
+    }
+  });
+
+  app.patch('/api/notifications/read-all', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      await storage.markAllNotificationsAsRead(userId);
+      res.json({ message: "All notifications marked as read" });
+    } catch (error) {
+      console.error("Error marking all notifications as read:", error);
+      res.status(500).json({ message: "Failed to mark all notifications as read" });
     }
   });
 
