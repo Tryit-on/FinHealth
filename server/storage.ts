@@ -10,6 +10,8 @@ import {
   assets,
   netWorthSnapshots,
   notifications,
+  linkedAccounts,
+  plaidTransactions,
   type User,
   type UpsertUser,
   type IncomeSource,
@@ -30,6 +32,10 @@ import {
   type InsertNetWorthSnapshot,
   type Notification,
   type InsertNotification,
+  type LinkedAccount,
+  type InsertLinkedAccount,
+  type PlaidTransaction,
+  type InsertPlaidTransaction,
 } from "@shared/schema";
 import { db } from "./db";
 import { eq, and, desc, gte, lte, sql } from "drizzle-orm";
@@ -86,6 +92,19 @@ export interface IStorage {
   createNotification(notification: InsertNotification): Promise<Notification>;
   markNotificationAsRead(id: string, userId: string): Promise<void>;
   markAllNotificationsAsRead(userId: string): Promise<void>;
+  
+  // Plaid Integration operations
+  getLinkedAccounts(userId: string): Promise<LinkedAccount[]>;
+  getLinkedAccountById(id: string, userId: string): Promise<LinkedAccount | undefined>;
+  createLinkedAccount(account: InsertLinkedAccount): Promise<LinkedAccount>;
+  updateLinkedAccountBalance(id: string, userId: string, currentBalance: number, availableBalance: number): Promise<void>;
+  updateLinkedAccountSyncTime(id: string, userId: string): Promise<void>;
+  deactivateLinkedAccount(id: string, userId: string): Promise<void>;
+  deleteLinkedAccount(id: string, userId: string): Promise<void>;
+  getPlaidTransactions(userId: string, linkedAccountId?: string): Promise<PlaidTransaction[]>;
+  getPlaidTransactionByPlaidId(plaidTransactionId: string): Promise<PlaidTransaction | undefined>;
+  createPlaidTransaction(transaction: InsertPlaidTransaction): Promise<PlaidTransaction>;
+  markTransactionAsImported(id: string, userId: string, linkedExpenseId: string): Promise<void>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -413,6 +432,123 @@ export class DatabaseStorage implements IStorage {
       .update(notifications)
       .set({ isRead: true })
       .where(eq(notifications.userId, userId));
+  }
+
+  // ============================================================================
+  // PLAID INTEGRATION OPERATIONS
+  // ============================================================================
+
+  async getLinkedAccounts(userId: string): Promise<LinkedAccount[]> {
+    return await db
+      .select()
+      .from(linkedAccounts)
+      .where(eq(linkedAccounts.userId, userId))
+      .orderBy(desc(linkedAccounts.createdAt));
+  }
+
+  async getLinkedAccountById(id: string, userId: string): Promise<LinkedAccount | undefined> {
+    const [account] = await db
+      .select()
+      .from(linkedAccounts)
+      .where(and(eq(linkedAccounts.id, id), eq(linkedAccounts.userId, userId)));
+    return account;
+  }
+
+  async createLinkedAccount(account: InsertLinkedAccount): Promise<LinkedAccount> {
+    const [created] = await db
+      .insert(linkedAccounts)
+      .values(account)
+      .returning();
+    return created;
+  }
+
+  async updateLinkedAccountBalance(
+    id: string,
+    userId: string,
+    currentBalance: number,
+    availableBalance: number
+  ): Promise<void> {
+    await db
+      .update(linkedAccounts)
+      .set({
+        currentBalance: currentBalance.toString(),
+        availableBalance: availableBalance.toString(),
+        lastSyncedAt: new Date(),
+        updatedAt: new Date(),
+      })
+      .where(and(eq(linkedAccounts.id, id), eq(linkedAccounts.userId, userId)));
+  }
+
+  async updateLinkedAccountSyncTime(id: string, userId: string): Promise<void> {
+    await db
+      .update(linkedAccounts)
+      .set({
+        lastSyncedAt: new Date(),
+        updatedAt: new Date(),
+      })
+      .where(and(eq(linkedAccounts.id, id), eq(linkedAccounts.userId, userId)));
+  }
+
+  async deactivateLinkedAccount(id: string, userId: string): Promise<void> {
+    await db
+      .update(linkedAccounts)
+      .set({
+        isActive: false,
+        updatedAt: new Date(),
+      })
+      .where(and(eq(linkedAccounts.id, id), eq(linkedAccounts.userId, userId)));
+  }
+
+  async deleteLinkedAccount(id: string, userId: string): Promise<void> {
+    await db
+      .delete(linkedAccounts)
+      .where(and(eq(linkedAccounts.id, id), eq(linkedAccounts.userId, userId)));
+  }
+
+  async getPlaidTransactions(userId: string, linkedAccountId?: string): Promise<PlaidTransaction[]> {
+    if (linkedAccountId) {
+      return await db
+        .select()
+        .from(plaidTransactions)
+        .where(
+          and(
+            eq(plaidTransactions.userId, userId),
+            eq(plaidTransactions.linkedAccountId, linkedAccountId)
+          )
+        )
+        .orderBy(desc(plaidTransactions.date));
+    }
+    return await db
+      .select()
+      .from(plaidTransactions)
+      .where(eq(plaidTransactions.userId, userId))
+      .orderBy(desc(plaidTransactions.date));
+  }
+
+  async getPlaidTransactionByPlaidId(plaidTransactionId: string): Promise<PlaidTransaction | undefined> {
+    const [transaction] = await db
+      .select()
+      .from(plaidTransactions)
+      .where(eq(plaidTransactions.plaidTransactionId, plaidTransactionId));
+    return transaction;
+  }
+
+  async createPlaidTransaction(transaction: InsertPlaidTransaction): Promise<PlaidTransaction> {
+    const [created] = await db
+      .insert(plaidTransactions)
+      .values(transaction)
+      .returning();
+    return created;
+  }
+
+  async markTransactionAsImported(id: string, userId: string, linkedExpenseId: string): Promise<void> {
+    await db
+      .update(plaidTransactions)
+      .set({
+        importedToExpenses: true,
+        linkedExpenseId,
+      })
+      .where(and(eq(plaidTransactions.id, id), eq(plaidTransactions.userId, userId)));
   }
 }
 

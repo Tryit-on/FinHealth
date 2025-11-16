@@ -343,6 +343,64 @@ export type InsertNotification = z.infer<typeof insertNotificationSchema>;
 export type Notification = typeof notifications.$inferSelect;
 
 // ============================================================================
+// PLAID INTEGRATION - BANK ACCOUNT LINKING
+// ============================================================================
+
+export const linkedAccounts = pgTable("linked_accounts", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  plaidAccountId: varchar("plaid_account_id").notNull(),
+  plaidAccessToken: text("plaid_access_token").notNull(), // Encrypted in production
+  plaidItemId: varchar("plaid_item_id").notNull(),
+  institutionName: text("institution_name").notNull(),
+  accountName: text("account_name"),
+  accountType: text("account_type").notNull(), // checking, savings, credit card, etc.
+  accountSubtype: text("account_subtype"),
+  mask: varchar("mask"), // Last 4 digits
+  currentBalance: numeric("current_balance", { precision: 12, scale: 2 }),
+  availableBalance: numeric("available_balance", { precision: 12, scale: 2 }),
+  isActive: boolean("is_active").default(true).notNull(),
+  lastSyncedAt: timestamp("last_synced_at"),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
+export const insertLinkedAccountSchema = createInsertSchema(linkedAccounts).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
+export type InsertLinkedAccount = z.infer<typeof insertLinkedAccountSchema>;
+export type LinkedAccount = typeof linkedAccounts.$inferSelect;
+
+export const plaidTransactions = pgTable("plaid_transactions", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  linkedAccountId: varchar("linked_account_id").notNull().references(() => linkedAccounts.id, { onDelete: "cascade" }),
+  plaidTransactionId: varchar("plaid_transaction_id").unique().notNull(),
+  amount: numeric("amount", { precision: 12, scale: 2 }).notNull(),
+  date: timestamp("date").notNull(),
+  name: text("name").notNull(),
+  merchantName: text("merchant_name"),
+  category: text("category").array(),
+  pending: boolean("pending").default(false).notNull(),
+  paymentChannel: text("payment_channel"), // online, in store, etc.
+  isoCurrencyCode: varchar("iso_currency_code"),
+  linkedExpenseId: varchar("linked_expense_id").references(() => expenses.id),
+  importedToExpenses: boolean("imported_to_expenses").default(false).notNull(),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
+export const insertPlaidTransactionSchema = createInsertSchema(plaidTransactions).omit({
+  id: true,
+  createdAt: true,
+});
+
+export type InsertPlaidTransaction = z.infer<typeof insertPlaidTransactionSchema>;
+export type PlaidTransaction = typeof plaidTransactions.$inferSelect;
+
+// ============================================================================
 // RELATIONS
 // ============================================================================
 
@@ -418,5 +476,28 @@ export const notificationsRelations = relations(notifications, ({ one }) => ({
   user: one(users, {
     fields: [notifications.userId],
     references: [users.id],
+  }),
+}));
+
+export const linkedAccountsRelations = relations(linkedAccounts, ({ one, many }) => ({
+  user: one(users, {
+    fields: [linkedAccounts.userId],
+    references: [users.id],
+  }),
+  transactions: many(plaidTransactions),
+}));
+
+export const plaidTransactionsRelations = relations(plaidTransactions, ({ one }) => ({
+  user: one(users, {
+    fields: [plaidTransactions.userId],
+    references: [users.id],
+  }),
+  linkedAccount: one(linkedAccounts, {
+    fields: [plaidTransactions.linkedAccountId],
+    references: [linkedAccounts.id],
+  }),
+  linkedExpense: one(expenses, {
+    fields: [plaidTransactions.linkedExpenseId],
+    references: [expenses.id],
   }),
 }));
