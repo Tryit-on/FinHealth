@@ -430,14 +430,26 @@ export async function registerRoutes(app: Express): Promise<Server> {
         })),
       ].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()).slice(0, 10);
       
-      // Net worth history (simplified - last 6 months)
-      const netWorthHistory = [];
-      for (let i = 5; i >= 0; i--) {
-        const monthDate = new Date(now.getFullYear(), now.getMonth() - i, 1);
-        const monthName = monthDate.toLocaleDateString('en-US', { month: 'short' });
+      // Net worth history - get snapshots from database
+      const snapshots = await storage.getNetWorthSnapshots(userId);
+      const netWorthHistory = snapshots.map(snapshot => ({
+        month: new Date(snapshot.month + '-01').toLocaleDateString('en-US', { month: 'short' }),
+        netWorth: Number(snapshot.netWorth),
+      }));
+      
+      // If no snapshots exist, create one for current month
+      if (snapshots.length === 0 && (totalAssets > 0 || totalDebt > 0)) {
+        const month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+        await storage.createNetWorthSnapshot({
+          userId,
+          month,
+          netWorth: netWorth.toString(),
+          totalAssets: totalAssets.toString(),
+          totalLiabilities: totalDebt.toString(),
+        });
         netWorthHistory.push({
-          month: monthName,
-          netWorth: netWorth - (i * 500), // Simplified trend
+          month: now.toLocaleDateString('en-US', { month: 'short' }),
+          netWorth: netWorth,
         });
       }
       
@@ -515,6 +527,55 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (error) {
       console.error("Error deleting asset:", error);
       res.status(500).json({ message: "Failed to delete asset" });
+    }
+  });
+
+  // ========================================================================
+  // NET WORTH SNAPSHOT ROUTES
+  // ========================================================================
+  
+  app.get('/api/snapshots', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const snapshots = await storage.getNetWorthSnapshots(userId);
+      res.json(snapshots);
+    } catch (error) {
+      console.error("Error fetching snapshots:", error);
+      res.status(500).json({ message: "Failed to fetch snapshots" });
+    }
+  });
+
+  app.post('/api/snapshots/generate', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      
+      // Get current month in YYYY-MM format
+      const now = new Date();
+      const month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+      
+      // Calculate current net worth
+      const [assets, debts] = await Promise.all([
+        storage.getAssets(userId),
+        storage.getDebts(userId),
+      ]);
+      
+      const totalAssets = assets.reduce((sum, asset) => sum + Number(asset.value), 0);
+      const totalLiabilities = debts.reduce((sum, debt) => sum + Number(debt.currentBalance), 0);
+      const netWorth = totalAssets - totalLiabilities;
+      
+      // Create or update snapshot for this month
+      const snapshot = await storage.createNetWorthSnapshot({
+        userId,
+        month,
+        netWorth: netWorth.toString(),
+        totalAssets: totalAssets.toString(),
+        totalLiabilities: totalLiabilities.toString(),
+      });
+      
+      res.json(snapshot);
+    } catch (error) {
+      console.error("Error generating snapshot:", error);
+      res.status(500).json({ message: "Failed to generate snapshot" });
     }
   });
 

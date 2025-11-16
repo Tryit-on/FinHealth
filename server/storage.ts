@@ -8,6 +8,7 @@ import {
   debts,
   aiConversations,
   assets,
+  netWorthSnapshots,
   type User,
   type UpsertUser,
   type IncomeSource,
@@ -24,6 +25,8 @@ import {
   type InsertAiConversation,
   type Asset,
   type InsertAsset,
+  type NetWorthSnapshot,
+  type InsertNetWorthSnapshot,
 } from "@shared/schema";
 import { db } from "./db";
 import { eq, and, desc, gte, lte, sql } from "drizzle-orm";
@@ -68,6 +71,11 @@ export interface IStorage {
   createAsset(asset: InsertAsset): Promise<Asset>;
   updateAsset(id: string, userId: string, value: number): Promise<Asset>;
   deleteAsset(id: string, userId: string): Promise<void>;
+  
+  // Net Worth Snapshot operations
+  getNetWorthSnapshots(userId: string): Promise<NetWorthSnapshot[]>;
+  createNetWorthSnapshot(snapshot: InsertNetWorthSnapshot): Promise<NetWorthSnapshot>;
+  getSnapshotForMonth(userId: string, month: string): Promise<NetWorthSnapshot | undefined>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -308,6 +316,45 @@ export class DatabaseStorage implements IStorage {
     await db
       .delete(assets)
       .where(and(eq(assets.id, id), eq(assets.userId, userId)));
+  }
+
+  // ============================================================================
+  // NET WORTH SNAPSHOT OPERATIONS
+  // ============================================================================
+  
+  async getNetWorthSnapshots(userId: string): Promise<NetWorthSnapshot[]> {
+    return await db
+      .select()
+      .from(netWorthSnapshots)
+      .where(eq(netWorthSnapshots.userId, userId))
+      .orderBy(netWorthSnapshots.month);
+  }
+
+  async createNetWorthSnapshot(snapshot: InsertNetWorthSnapshot): Promise<NetWorthSnapshot> {
+    const [created] = await db
+      .insert(netWorthSnapshots)
+      .values(snapshot)
+      .onConflictDoUpdate({
+        target: [netWorthSnapshots.userId, netWorthSnapshots.month],
+        set: {
+          netWorth: snapshot.netWorth,
+          totalAssets: snapshot.totalAssets,
+          totalLiabilities: snapshot.totalLiabilities,
+        },
+      })
+      .returning();
+    return created;
+  }
+
+  async getSnapshotForMonth(userId: string, month: string): Promise<NetWorthSnapshot | undefined> {
+    const [snapshot] = await db
+      .select()
+      .from(netWorthSnapshots)
+      .where(and(
+        eq(netWorthSnapshots.userId, userId),
+        eq(netWorthSnapshots.month, month)
+      ));
+    return snapshot;
   }
 }
 

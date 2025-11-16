@@ -4,6 +4,7 @@ import { sql } from 'drizzle-orm';
 import { relations } from 'drizzle-orm';
 import {
   index,
+  uniqueIndex,
   jsonb,
   pgTable,
   timestamp,
@@ -285,6 +286,34 @@ export type InsertAsset = z.infer<typeof insertAssetSchema>;
 export type Asset = typeof assets.$inferSelect;
 
 // ============================================================================
+// NET WORTH SNAPSHOTS (Monthly Historical Tracking)
+// ============================================================================
+
+export const netWorthSnapshots = pgTable(
+  "net_worth_snapshots",
+  {
+    id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+    userId: varchar("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    month: varchar("month").notNull(), // Format: "YYYY-MM"
+    netWorth: numeric("net_worth", { precision: 12, scale: 2 }).notNull(),
+    totalAssets: numeric("total_assets", { precision: 12, scale: 2 }).notNull(),
+    totalLiabilities: numeric("total_liabilities", { precision: 12, scale: 2 }).notNull(),
+    createdAt: timestamp("created_at").defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("user_month_unique").on(table.userId, table.month),
+  ],
+);
+
+export const insertNetWorthSnapshotSchema = createInsertSchema(netWorthSnapshots).omit({
+  id: true,
+  createdAt: true,
+});
+
+export type InsertNetWorthSnapshot = z.infer<typeof insertNetWorthSnapshotSchema>;
+export type NetWorthSnapshot = typeof netWorthSnapshots.$inferSelect;
+
+// ============================================================================
 // RELATIONS
 // ============================================================================
 
@@ -296,6 +325,7 @@ export const usersRelations = relations(users, ({ many }) => ({
   debts: many(debts),
   aiConversations: many(aiConversations),
   assets: many(assets),
+  netWorthSnapshots: many(netWorthSnapshots),
 }));
 
 export const incomeSourcesRelations = relations(incomeSources, ({ one }) => ({
@@ -343,6 +373,13 @@ export const aiConversationsRelations = relations(aiConversations, ({ one }) => 
 export const assetsRelations = relations(assets, ({ one }) => ({
   user: one(users, {
     fields: [assets.userId],
+    references: [users.id],
+  }),
+}));
+
+export const netWorthSnapshotsRelations = relations(netWorthSnapshots, ({ one }) => ({
+  user: one(users, {
+    fields: [netWorthSnapshots.userId],
     references: [users.id],
   }),
 }));
