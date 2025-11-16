@@ -1,18 +1,303 @@
-import { sql } from "drizzle-orm";
-import { pgTable, text, varchar } from "drizzle-orm/pg-core";
+// Schema for FinHealth Financial Dashboard
+// Includes: Auth (Replit), Income, Expenses, Budgets, Goals, Debts, Transactions
+import { sql } from 'drizzle-orm';
+import { relations } from 'drizzle-orm';
+import {
+  index,
+  jsonb,
+  pgTable,
+  timestamp,
+  varchar,
+  text,
+  numeric,
+  integer,
+  boolean,
+} from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 
+// ============================================================================
+// SESSION & USER TABLES (Required for Replit Auth)
+// ============================================================================
+
+// Session storage table - MANDATORY for Replit Auth
+export const sessions = pgTable(
+  "sessions",
+  {
+    sid: varchar("sid").primaryKey(),
+    sess: jsonb("sess").notNull(),
+    expire: timestamp("expire").notNull(),
+  },
+  (table) => [index("IDX_session_expire").on(table.expire)],
+);
+
+// User storage table - MANDATORY for Replit Auth
 export const users = pgTable("users", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
-  username: text("username").notNull().unique(),
-  password: text("password").notNull(),
+  email: varchar("email").unique(),
+  firstName: varchar("first_name"),
+  lastName: varchar("last_name"),
+  profileImageUrl: varchar("profile_image_url"),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
 });
 
-export const insertUserSchema = createInsertSchema(users).pick({
-  username: true,
-  password: true,
-});
-
-export type InsertUser = z.infer<typeof insertUserSchema>;
+export type UpsertUser = typeof users.$inferInsert;
 export type User = typeof users.$inferSelect;
+
+// ============================================================================
+// INCOME TRACKING
+// ============================================================================
+
+export const incomeCategories = [
+  "Salary",
+  "Freelance",
+  "Business",
+  "Investment Returns",
+  "Rental Income",
+  "Dividends",
+  "Interest",
+  "Side Hustle",
+  "Gifts",
+  "Other"
+] as const;
+
+export const incomeSources = pgTable("income_sources", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  category: text("category").notNull(),
+  amount: numeric("amount", { precision: 12, scale: 2 }).notNull(),
+  frequency: text("frequency").notNull(), // "monthly", "yearly", "one-time"
+  isActive: boolean("is_active").default(true).notNull(),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
+export const insertIncomeSourceSchema = createInsertSchema(incomeSources).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
+export type InsertIncomeSource = z.infer<typeof insertIncomeSourceSchema>;
+export type IncomeSource = typeof incomeSources.$inferSelect;
+
+// ============================================================================
+// EXPENSE TRACKING
+// ============================================================================
+
+export const expenseCategories = [
+  "Housing",
+  "Transportation",
+  "Food & Dining",
+  "Utilities",
+  "Healthcare",
+  "Insurance",
+  "Entertainment",
+  "Shopping",
+  "Travel",
+  "Education",
+  "Personal Care",
+  "Subscriptions",
+  "Debt Payments",
+  "Savings",
+  "Other"
+] as const;
+
+export const expenses = pgTable("expenses", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  category: text("category").notNull(),
+  description: text("description").notNull(),
+  amount: numeric("amount", { precision: 12, scale: 2 }).notNull(),
+  date: timestamp("date").notNull(),
+  isRecurring: boolean("is_recurring").default(false).notNull(),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
+export const insertExpenseSchema = createInsertSchema(expenses).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
+export type InsertExpense = z.infer<typeof insertExpenseSchema>;
+export type Expense = typeof expenses.$inferSelect;
+
+// ============================================================================
+// BUDGET MANAGEMENT
+// ============================================================================
+
+export const budgets = pgTable("budgets", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  category: text("category").notNull(),
+  monthlyLimit: numeric("monthly_limit", { precision: 12, scale: 2 }).notNull(),
+  alertThreshold: integer("alert_threshold").default(80).notNull(), // Percentage (e.g., 80%)
+  isActive: boolean("is_active").default(true).notNull(),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
+export const insertBudgetSchema = createInsertSchema(budgets).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
+export type InsertBudget = z.infer<typeof insertBudgetSchema>;
+export type Budget = typeof budgets.$inferSelect;
+
+// ============================================================================
+// FINANCIAL GOALS
+// ============================================================================
+
+export const goalTypes = [
+  "Emergency Fund",
+  "Retirement",
+  "Home Purchase",
+  "Vacation",
+  "Education",
+  "Debt Payoff",
+  "Investment",
+  "Wedding",
+  "Car Purchase",
+  "Other"
+] as const;
+
+export const goals = pgTable("goals", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  type: text("type").notNull(),
+  targetAmount: numeric("target_amount", { precision: 12, scale: 2 }).notNull(),
+  currentAmount: numeric("current_amount", { precision: 12, scale: 2 }).default("0").notNull(),
+  targetDate: timestamp("target_date"),
+  isCompleted: boolean("is_completed").default(false).notNull(),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
+export const insertGoalSchema = createInsertSchema(goals).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
+export type InsertGoal = z.infer<typeof insertGoalSchema>;
+export type Goal = typeof goals.$inferSelect;
+
+// ============================================================================
+// DEBT TRACKING
+// ============================================================================
+
+export const debtTypes = [
+  "Credit Card",
+  "Student Loan",
+  "Mortgage",
+  "Auto Loan",
+  "Personal Loan",
+  "Medical Debt",
+  "Other"
+] as const;
+
+export const debts = pgTable("debts", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  type: text("type").notNull(),
+  originalAmount: numeric("original_amount", { precision: 12, scale: 2 }).notNull(),
+  currentBalance: numeric("current_balance", { precision: 12, scale: 2 }).notNull(),
+  interestRate: numeric("interest_rate", { precision: 5, scale: 2 }), // Percentage
+  minimumPayment: numeric("minimum_payment", { precision: 12, scale: 2 }),
+  dueDate: integer("due_date"), // Day of month (1-31)
+  isPaidOff: boolean("is_paid_off").default(false).notNull(),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
+export const insertDebtSchema = createInsertSchema(debts).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
+export type InsertDebt = z.infer<typeof insertDebtSchema>;
+export type Debt = typeof debts.$inferSelect;
+
+// ============================================================================
+// AI ADVISOR CHAT
+// ============================================================================
+
+export const aiConversations = pgTable("ai_conversations", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  message: text("message").notNull(),
+  response: text("response").notNull(),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
+export const insertAiConversationSchema = createInsertSchema(aiConversations).omit({
+  id: true,
+  createdAt: true,
+});
+
+export type InsertAiConversation = z.infer<typeof insertAiConversationSchema>;
+export type AiConversation = typeof aiConversations.$inferSelect;
+
+// ============================================================================
+// RELATIONS
+// ============================================================================
+
+export const usersRelations = relations(users, ({ many }) => ({
+  incomeSources: many(incomeSources),
+  expenses: many(expenses),
+  budgets: many(budgets),
+  goals: many(goals),
+  debts: many(debts),
+  aiConversations: many(aiConversations),
+}));
+
+export const incomeSourcesRelations = relations(incomeSources, ({ one }) => ({
+  user: one(users, {
+    fields: [incomeSources.userId],
+    references: [users.id],
+  }),
+}));
+
+export const expensesRelations = relations(expenses, ({ one }) => ({
+  user: one(users, {
+    fields: [expenses.userId],
+    references: [users.id],
+  }),
+}));
+
+export const budgetsRelations = relations(budgets, ({ one }) => ({
+  user: one(users, {
+    fields: [budgets.userId],
+    references: [users.id],
+  }),
+}));
+
+export const goalsRelations = relations(goals, ({ one }) => ({
+  user: one(users, {
+    fields: [goals.userId],
+    references: [users.id],
+  }),
+}));
+
+export const debtsRelations = relations(debts, ({ one }) => ({
+  user: one(users, {
+    fields: [debts.userId],
+    references: [users.id],
+  }),
+}));
+
+export const aiConversationsRelations = relations(aiConversations, ({ one }) => ({
+  user: one(users, {
+    fields: [aiConversations.userId],
+    references: [users.id],
+  }),
+}));

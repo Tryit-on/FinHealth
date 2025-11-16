@@ -1,38 +1,266 @@
-import { type User, type InsertUser } from "@shared/schema";
-import { randomUUID } from "crypto";
-
-// modify the interface with any CRUD methods
-// you might need
+// DatabaseStorage implementation for FinHealth
+import {
+  users,
+  incomeSources,
+  expenses,
+  budgets,
+  goals,
+  debts,
+  aiConversations,
+  type User,
+  type UpsertUser,
+  type IncomeSource,
+  type InsertIncomeSource,
+  type Expense,
+  type InsertExpense,
+  type Budget,
+  type InsertBudget,
+  type Goal,
+  type InsertGoal,
+  type Debt,
+  type InsertDebt,
+  type AiConversation,
+  type InsertAiConversation,
+} from "@shared/schema";
+import { db } from "./db";
+import { eq, and, desc, gte, lte, sql } from "drizzle-orm";
 
 export interface IStorage {
+  // User operations (required for Replit Auth)
   getUser(id: string): Promise<User | undefined>;
-  getUserByUsername(username: string): Promise<User | undefined>;
-  createUser(user: InsertUser): Promise<User>;
+  upsertUser(user: UpsertUser): Promise<User>;
+  
+  // Income operations
+  getIncomeSources(userId: string): Promise<IncomeSource[]>;
+  createIncomeSource(income: InsertIncomeSource): Promise<IncomeSource>;
+  deleteIncomeSource(id: string, userId: string): Promise<void>;
+  
+  // Expense operations
+  getExpenses(userId: string): Promise<Expense[]>;
+  createExpense(expense: InsertExpense): Promise<Expense>;
+  deleteExpense(id: string, userId: string): Promise<void>;
+  
+  // Budget operations
+  getBudgets(userId: string): Promise<Budget[]>;
+  createBudget(budget: InsertBudget): Promise<Budget>;
+  deleteBudget(id: string, userId: string): Promise<void>;
+  
+  // Goal operations
+  getGoals(userId: string): Promise<Goal[]>;
+  createGoal(goal: InsertGoal): Promise<Goal>;
+  updateGoalProgress(id: string, userId: string, amount: number): Promise<Goal>;
+  deleteGoal(id: string, userId: string): Promise<void>;
+  
+  // Debt operations
+  getDebts(userId: string): Promise<Debt[]>;
+  createDebt(debt: InsertDebt): Promise<Debt>;
+  deleteDebt(id: string, userId: string): Promise<void>;
+  
+  // AI Conversation operations
+  getAiConversations(userId: string): Promise<AiConversation[]>;
+  createAiConversation(conversation: InsertAiConversation): Promise<AiConversation>;
 }
 
-export class MemStorage implements IStorage {
-  private users: Map<string, User>;
-
-  constructor() {
-    this.users = new Map();
-  }
-
+export class DatabaseStorage implements IStorage {
+  // ============================================================================
+  // USER OPERATIONS (Required for Replit Auth)
+  // ============================================================================
+  
   async getUser(id: string): Promise<User | undefined> {
-    return this.users.get(id);
-  }
-
-  async getUserByUsername(username: string): Promise<User | undefined> {
-    return Array.from(this.users.values()).find(
-      (user) => user.username === username,
-    );
-  }
-
-  async createUser(insertUser: InsertUser): Promise<User> {
-    const id = randomUUID();
-    const user: User = { ...insertUser, id };
-    this.users.set(id, user);
+    const [user] = await db.select().from(users).where(eq(users.id, id));
     return user;
   }
+
+  async upsertUser(userData: UpsertUser): Promise<User> {
+    const [user] = await db
+      .insert(users)
+      .values(userData)
+      .onConflictDoUpdate({
+        target: users.id,
+        set: {
+          ...userData,
+          updatedAt: new Date(),
+        },
+      })
+      .returning();
+    return user;
+  }
+
+  // ============================================================================
+  // INCOME OPERATIONS
+  // ============================================================================
+  
+  async getIncomeSources(userId: string): Promise<IncomeSource[]> {
+    return await db
+      .select()
+      .from(incomeSources)
+      .where(eq(incomeSources.userId, userId))
+      .orderBy(desc(incomeSources.createdAt));
+  }
+
+  async createIncomeSource(income: InsertIncomeSource): Promise<IncomeSource> {
+    const [created] = await db
+      .insert(incomeSources)
+      .values(income)
+      .returning();
+    return created;
+  }
+
+  async deleteIncomeSource(id: string, userId: string): Promise<void> {
+    await db
+      .delete(incomeSources)
+      .where(and(eq(incomeSources.id, id), eq(incomeSources.userId, userId)));
+  }
+
+  // ============================================================================
+  // EXPENSE OPERATIONS
+  // ============================================================================
+  
+  async getExpenses(userId: string): Promise<Expense[]> {
+    return await db
+      .select()
+      .from(expenses)
+      .where(eq(expenses.userId, userId))
+      .orderBy(desc(expenses.date));
+  }
+
+  async createExpense(expense: InsertExpense): Promise<Expense> {
+    const [created] = await db
+      .insert(expenses)
+      .values(expense)
+      .returning();
+    return created;
+  }
+
+  async deleteExpense(id: string, userId: string): Promise<void> {
+    await db
+      .delete(expenses)
+      .where(and(eq(expenses.id, id), eq(expenses.userId, userId)));
+  }
+
+  // ============================================================================
+  // BUDGET OPERATIONS
+  // ============================================================================
+  
+  async getBudgets(userId: string): Promise<Budget[]> {
+    return await db
+      .select()
+      .from(budgets)
+      .where(eq(budgets.userId, userId))
+      .orderBy(budgets.category);
+  }
+
+  async createBudget(budget: InsertBudget): Promise<Budget> {
+    const [created] = await db
+      .insert(budgets)
+      .values(budget)
+      .returning();
+    return created;
+  }
+
+  async deleteBudget(id: string, userId: string): Promise<void> {
+    await db
+      .delete(budgets)
+      .where(and(eq(budgets.id, id), eq(budgets.userId, userId)));
+  }
+
+  // ============================================================================
+  // GOAL OPERATIONS
+  // ============================================================================
+  
+  async getGoals(userId: string): Promise<Goal[]> {
+    return await db
+      .select()
+      .from(goals)
+      .where(eq(goals.userId, userId))
+      .orderBy(goals.isCompleted, desc(goals.createdAt));
+  }
+
+  async createGoal(goal: InsertGoal): Promise<Goal> {
+    const [created] = await db
+      .insert(goals)
+      .values(goal)
+      .returning();
+    return created;
+  }
+
+  async updateGoalProgress(id: string, userId: string, amount: number): Promise<Goal> {
+    const [goal] = await db
+      .select()
+      .from(goals)
+      .where(and(eq(goals.id, id), eq(goals.userId, userId)));
+
+    if (!goal) {
+      throw new Error("Goal not found");
+    }
+
+    const newAmount = Number(goal.currentAmount) + amount;
+    const isCompleted = newAmount >= Number(goal.targetAmount);
+
+    const [updated] = await db
+      .update(goals)
+      .set({
+        currentAmount: newAmount.toString(),
+        isCompleted,
+        updatedAt: new Date(),
+      })
+      .where(and(eq(goals.id, id), eq(goals.userId, userId)))
+      .returning();
+
+    return updated;
+  }
+
+  async deleteGoal(id: string, userId: string): Promise<void> {
+    await db
+      .delete(goals)
+      .where(and(eq(goals.id, id), eq(goals.userId, userId)));
+  }
+
+  // ============================================================================
+  // DEBT OPERATIONS
+  // ============================================================================
+  
+  async getDebts(userId: string): Promise<Debt[]> {
+    return await db
+      .select()
+      .from(debts)
+      .where(eq(debts.userId, userId))
+      .orderBy(debts.isPaidOff, desc(debts.createdAt));
+  }
+
+  async createDebt(debt: InsertDebt): Promise<Debt> {
+    const [created] = await db
+      .insert(debts)
+      .values(debt)
+      .returning();
+    return created;
+  }
+
+  async deleteDebt(id: string, userId: string): Promise<void> {
+    await db
+      .delete(debts)
+      .where(and(eq(debts.id, id), eq(debts.userId, userId)));
+  }
+
+  // ============================================================================
+  // AI CONVERSATION OPERATIONS
+  // ============================================================================
+  
+  async getAiConversations(userId: string): Promise<AiConversation[]> {
+    return await db
+      .select()
+      .from(aiConversations)
+      .where(eq(aiConversations.userId, userId))
+      .orderBy(aiConversations.createdAt);
+  }
+
+  async createAiConversation(conversation: InsertAiConversation): Promise<AiConversation> {
+    const [created] = await db
+      .insert(aiConversations)
+      .values(conversation)
+      .returning();
+    return created;
+  }
 }
 
-export const storage = new MemStorage();
+export const storage = new DatabaseStorage();
