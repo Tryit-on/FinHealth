@@ -248,6 +248,43 @@ export type InsertAiConversation = z.infer<typeof insertAiConversationSchema>;
 export type AiConversation = typeof aiConversations.$inferSelect;
 
 // ============================================================================
+// ASSET TRACKING
+// ============================================================================
+
+export const assetCategories = [
+  "Checking Account",
+  "Savings Account",
+  "Investment Account",
+  "Retirement Account",
+  "Real Estate",
+  "Vehicle",
+  "Cryptocurrency",
+  "Cash",
+  "Business",
+  "Other"
+] as const;
+
+export const assets = pgTable("assets", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  category: text("category").notNull(),
+  value: numeric("value", { precision: 12, scale: 2 }).notNull(),
+  description: text("description"),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
+export const insertAssetSchema = createInsertSchema(assets).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
+export type InsertAsset = z.infer<typeof insertAssetSchema>;
+export type Asset = typeof assets.$inferSelect;
+
+// ============================================================================
 // RELATIONS
 // ============================================================================
 
@@ -258,6 +295,7 @@ export const usersRelations = relations(users, ({ many }) => ({
   goals: many(goals),
   debts: many(debts),
   aiConversations: many(aiConversations),
+  assets: many(assets),
 }));
 
 export const incomeSourcesRelations = relations(incomeSources, ({ one }) => ({
@@ -298,6 +336,13 @@ export const debtsRelations = relations(debts, ({ one }) => ({
 export const aiConversationsRelations = relations(aiConversations, ({ one }) => ({
   user: one(users, {
     fields: [aiConversations.userId],
+    references: [users.id],
+  }),
+}));
+
+export const assetsRelations = relations(assets, ({ one }) => ({
+  user: one(users, {
+    fields: [assets.userId],
     references: [users.id],
   }),
 }));

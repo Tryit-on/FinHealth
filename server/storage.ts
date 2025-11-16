@@ -7,6 +7,7 @@ import {
   goals,
   debts,
   aiConversations,
+  assets,
   type User,
   type UpsertUser,
   type IncomeSource,
@@ -21,6 +22,8 @@ import {
   type InsertDebt,
   type AiConversation,
   type InsertAiConversation,
+  type Asset,
+  type InsertAsset,
 } from "@shared/schema";
 import { db } from "./db";
 import { eq, and, desc, gte, lte, sql } from "drizzle-orm";
@@ -59,6 +62,12 @@ export interface IStorage {
   // AI Conversation operations
   getAiConversations(userId: string): Promise<AiConversation[]>;
   createAiConversation(conversation: InsertAiConversation): Promise<AiConversation>;
+  
+  // Asset operations
+  getAssets(userId: string): Promise<Asset[]>;
+  createAsset(asset: InsertAsset): Promise<Asset>;
+  updateAsset(id: string, userId: string, value: number): Promise<Asset>;
+  deleteAsset(id: string, userId: string): Promise<void>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -260,6 +269,45 @@ export class DatabaseStorage implements IStorage {
       .values(conversation)
       .returning();
     return created;
+  }
+
+  // ============================================================================
+  // ASSET OPERATIONS
+  // ============================================================================
+  
+  async getAssets(userId: string): Promise<Asset[]> {
+    return await db
+      .select()
+      .from(assets)
+      .where(eq(assets.userId, userId))
+      .orderBy(desc(assets.createdAt));
+  }
+
+  async createAsset(asset: InsertAsset): Promise<Asset> {
+    const [created] = await db
+      .insert(assets)
+      .values(asset)
+      .returning();
+    return created;
+  }
+
+  async updateAsset(id: string, userId: string, value: number): Promise<Asset> {
+    const [updated] = await db
+      .update(assets)
+      .set({ 
+        value: value.toString(),
+        updatedAt: new Date()
+      })
+      .where(and(eq(assets.id, id), eq(assets.userId, userId)))
+      .returning();
+
+    return updated;
+  }
+
+  async deleteAsset(id: string, userId: string): Promise<void> {
+    await db
+      .delete(assets)
+      .where(and(eq(assets.id, id), eq(assets.userId, userId)));
   }
 }
 

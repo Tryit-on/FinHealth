@@ -377,11 +377,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
     try {
       const userId = req.user.claims.sub;
       
-      const [incomeSources, expenses, goals, debts] = await Promise.all([
+      const [incomeSources, expenses, goals, debts, assets] = await Promise.all([
         storage.getIncomeSources(userId),
         storage.getExpenses(userId),
         storage.getGoals(userId),
         storage.getDebts(userId),
+        storage.getAssets(userId),
       ]);
       
       // Calculate total monthly income
@@ -399,10 +400,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const currentMonthExpenses = expenses.filter(e => new Date(e.date) >= currentMonthStart);
       const totalExpenses = currentMonthExpenses.reduce((sum, expense) => sum + Number(expense.amount), 0);
       
-      // Calculate net worth (simplified)
+      // Calculate net worth (total assets - total liabilities)
+      const totalAssets = assets.reduce((sum, asset) => sum + Number(asset.value), 0);
       const totalDebt = debts.reduce((sum, debt) => sum + Number(debt.currentBalance), 0);
-      const totalGoalSavings = goals.reduce((sum, goal) => sum + Number(goal.currentAmount), 0);
-      const netWorth = totalGoalSavings - totalDebt;
+      const netWorth = totalAssets - totalDebt;
       
       // Active goals count
       const activeGoalsCount = goals.filter(g => !g.isCompleted).length;
@@ -452,6 +453,68 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (error) {
       console.error("Error fetching dashboard data:", error);
       res.status(500).json({ message: "Failed to fetch dashboard data" });
+    }
+  });
+
+  // ========================================================================
+  // ASSET ROUTES
+  // ========================================================================
+  
+  app.get('/api/assets', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const assets = await storage.getAssets(userId);
+      res.json(assets);
+    } catch (error) {
+      console.error("Error fetching assets:", error);
+      res.status(500).json({ message: "Failed to fetch assets" });
+    }
+  });
+
+  app.post('/api/assets', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const { name, category, value, description } = req.body;
+      
+      const asset = await storage.createAsset({
+        userId,
+        name,
+        category,
+        value,
+        description,
+      });
+      
+      res.status(201).json(asset);
+    } catch (error) {
+      console.error("Error creating asset:", error);
+      res.status(500).json({ message: "Failed to create asset" });
+    }
+  });
+
+  app.patch('/api/assets/:id', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const { id } = req.params;
+      const { value } = req.body;
+      
+      const updated = await storage.updateAsset(id, userId, Number(value));
+      res.json(updated);
+    } catch (error) {
+      console.error("Error updating asset:", error);
+      res.status(500).json({ message: "Failed to update asset" });
+    }
+  });
+
+  app.delete('/api/assets/:id', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const { id } = req.params;
+      
+      await storage.deleteAsset(id, userId);
+      res.status(204).send();
+    } catch (error) {
+      console.error("Error deleting asset:", error);
+      res.status(500).json({ message: "Failed to delete asset" });
     }
   });
 

@@ -4,6 +4,7 @@ import {
   TrendingDown,
   Target,
   CreditCard,
+  Wallet,
   PieChart,
   MessageSquare,
   FileText,
@@ -60,6 +61,12 @@ const menuItems = [
     title: "Debts",
     url: "/debts",
     icon: CreditCard,
+    group: "Planning",
+  },
+  {
+    title: "Assets",
+    url: "/assets",
+    icon: Wallet,
     group: "Planning",
   },
   {
