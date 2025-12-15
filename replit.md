@@ -88,7 +88,7 @@ Preferred communication style: Simple, everyday language.
 
 **Replit AI Integrations**: OpenAI GPT-5 API accessed through Replit's AI proxy service (no API key management required, billed to Replit credits). Used for AI financial advisor feature providing personalized financial advice based on user financial data snapshots.
 
-**Neon Database**: Serverless PostgreSQL hosting with WebSocket connections for optimal performance in serverless environments
+**Replit PostgreSQL Database**: Replit-hosted PostgreSQL database (migrated from Neon on Dec 15, 2025) providing reliable database connectivity
 
 **Replit Authentication**: OpenID Connect authentication service providing secure user identity management
 

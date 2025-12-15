@@ -15,10 +15,13 @@ import {
   ArrowDownUp,
   CheckCircle,
   AlertCircle,
-  Clock
+  Clock,
+  Loader2
 } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
 import { useToast } from "@/hooks/use-toast";
+import { loadStripe } from "@stripe/stripe-js";
+import { useState, useEffect } from "react";
 
 type LinkedAccount = {
   id: string;
@@ -74,6 +77,26 @@ function formatCurrency(amount: string | null | undefined): string {
 
 export default function BankAccountsPage() {
   const { toast } = useToast();
+  const [isConnecting, setIsConnecting] = useState(false);
+  const [stripePromise, setStripePromise] = useState<ReturnType<typeof loadStripe> | null>(null);
+
+  // Load Stripe publishable key on mount
+  useEffect(() => {
+    async function initStripe() {
+      try {
+        const response = await fetch("/api/stripe/publishable-key", {
+          credentials: "include",
+        });
+        if (response.ok) {
+          const { publishableKey } = await response.json();
+          setStripePromise(loadStripe(publishableKey));
+        }
+      } catch (error) {
+        console.error("Failed to load Stripe:", error);
+      }
+    }
+    initStripe();
+  }, []);
 
   const { data: accounts = [], isLoading } = useQuery<LinkedAccount[]>({
     queryKey: ["/api/bank-accounts"],
@@ -128,10 +151,117 @@ export default function BankAccountsPage() {
   });
 
   const handleConnectBank = async () => {
-    toast({
-      title: "Coming soon",
-      description: "Bank connection via Stripe Financial Connections is being set up.",
-    });
+    if (!stripePromise) {
+      toast({
+        title: "Loading",
+        description: "Please wait while we initialize the connection...",
+      });
+      return;
+    }
+
+    setIsConnecting(true);
+
+    try {
+      // Step 1: Create a Financial Connections session on the backend
+      const sessionResponse = await fetch("/api/bank-accounts/create-session", {
+        method: "POST",
+        credentials: "include",
+      });
+      
+      let sessionData;
+      try {
+        sessionData = await sessionResponse.json();
+      } catch {
+        throw new Error("Failed to create connection session");
+      }
+      
+      if (!sessionResponse.ok) {
+        throw new Error(sessionData.message || "Failed to create connection session");
+      }
+      
+      const { clientSecret, sessionId } = sessionData;
+
+      if (!clientSecret) {
+        throw new Error("Failed to create connection session");
+      }
+
+      // Step 2: Load Stripe and launch the Financial Connections flow
+      const stripe = await stripePromise;
+      if (!stripe) {
+        throw new Error("Failed to initialize Stripe");
+      }
+
+      const { financialConnectionsSession, error } = await stripe.collectFinancialConnectionsAccounts({
+        clientSecret,
+      });
+
+      // Handle user-cancelled or abandoned flows gracefully
+      if (error) {
+        const stripeError = error as any;
+        const errorCode = stripeError.code?.toLowerCase() || "";
+        const errorType = stripeError.type?.toLowerCase() || "";
+        
+        // Check for various cancellation indicators
+        if (
+          errorCode === "user_canceled" ||
+          errorCode === "financial_connections_session_canceled" ||
+          errorCode.includes("cancel") ||
+          errorType === "canceled" || 
+          errorType === "cancelled" || 
+          errorType === "abandoned"
+        ) {
+          // User cancelled - exit silently without showing error
+          setIsConnecting(false);
+          return;
+        }
+        throw new Error(error.message);
+      }
+
+      if (!financialConnectionsSession?.accounts?.length) {
+        // User closed without selecting accounts - exit silently
+        setIsConnecting(false);
+        return;
+      }
+
+      // Step 3: Send the linked account IDs to the backend
+      const accountIds = financialConnectionsSession.accounts.map((acc: any) => acc.id);
+      const linkResponse = await fetch("/api/bank-accounts/link", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ sessionId, accountIds }),
+      });
+      
+      let linkData;
+      try {
+        linkData = await linkResponse.json();
+      } catch {
+        throw new Error("Failed to link bank accounts");
+      }
+
+      if (!linkResponse.ok) {
+        throw new Error(linkData.message || "Failed to link bank accounts");
+      }
+
+      const { linkedAccounts } = linkData;
+
+      // Refresh the accounts list
+      queryClient.invalidateQueries({ queryKey: ["/api/bank-accounts"] });
+
+      toast({
+        title: "Accounts connected",
+        description: `Successfully linked ${linkedAccounts.length} account(s).`,
+      });
+    } catch (error) {
+      console.error("Error connecting bank:", error);
+      toast({
+        title: "Connection failed",
+        description: error instanceof Error ? error.message : "Failed to connect bank account. Please try again.",
+        variant: "destructive",
+      });
+    } finally {
+      setIsConnecting(false);
+    }
   };
 
   const activeAccounts = accounts.filter(a => a.isActive);
@@ -147,10 +277,15 @@ export default function BankAccountsPage() {
         </div>
         <Button 
           onClick={handleConnectBank}
+          disabled={isConnecting}
           data-testid="button-connect-bank"
         >
-          <Plus className="mr-2 h-4 w-4" />
-          Connect Bank
+          {isConnecting ? (
+            <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+          ) : (
+            <Plus className="mr-2 h-4 w-4" />
+          )}
+          {isConnecting ? "Connecting..." : "Connect Bank"}
         </Button>
       </div>
 
@@ -176,9 +311,17 @@ export default function BankAccountsPage() {
             <p className="text-muted-foreground text-center mb-4 max-w-md">
               Connect your bank accounts to automatically import transactions and track your spending.
             </p>
-            <Button onClick={handleConnectBank} data-testid="button-connect-bank-empty">
-              <Plus className="mr-2 h-4 w-4" />
-              Connect Your First Bank
+            <Button 
+              onClick={handleConnectBank} 
+              disabled={isConnecting}
+              data-testid="button-connect-bank-empty"
+            >
+              {isConnecting ? (
+                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+              ) : (
+                <Plus className="mr-2 h-4 w-4" />
+              )}
+              {isConnecting ? "Connecting..." : "Connect Your First Bank"}
             </Button>
           </CardContent>
         </Card>
