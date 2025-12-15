@@ -12,6 +12,7 @@ import {
   notifications,
   linkedAccounts,
   bankTransactions,
+  bills,
   type User,
   type UpsertUser,
   type IncomeSource,
@@ -36,6 +37,8 @@ import {
   type InsertLinkedAccount,
   type BankTransaction,
   type InsertBankTransaction,
+  type Bill,
+  type InsertBill,
 } from "@shared/schema";
 import { db } from "./db";
 import { eq, and, desc, gte, lte, sql } from "drizzle-orm";
@@ -105,6 +108,15 @@ export interface IStorage {
   getBankTransactionByProviderId(providerTransactionId: string): Promise<BankTransaction | undefined>;
   createBankTransaction(transaction: InsertBankTransaction): Promise<BankTransaction>;
   markTransactionAsImported(id: string, userId: string, linkedExpenseId: string): Promise<void>;
+  
+  // Bill Payment Reminder operations
+  getBills(userId: string): Promise<Bill[]>;
+  getBillById(id: string, userId: string): Promise<Bill | undefined>;
+  getUpcomingBills(userId: string, daysAhead: number): Promise<Bill[]>;
+  createBill(bill: InsertBill): Promise<Bill>;
+  updateBill(id: string, userId: string, data: Partial<InsertBill>): Promise<Bill>;
+  markBillAsPaid(id: string, userId: string): Promise<Bill>;
+  deleteBill(id: string, userId: string): Promise<void>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -549,6 +561,120 @@ export class DatabaseStorage implements IStorage {
         linkedExpenseId,
       })
       .where(and(eq(bankTransactions.id, id), eq(bankTransactions.userId, userId)));
+  }
+
+  // ============================================================================
+  // BILL PAYMENT REMINDER OPERATIONS
+  // ============================================================================
+
+  async getBills(userId: string): Promise<Bill[]> {
+    return await db
+      .select()
+      .from(bills)
+      .where(and(eq(bills.userId, userId), eq(bills.isActive, true)))
+      .orderBy(bills.dueDate);
+  }
+
+  async getBillById(id: string, userId: string): Promise<Bill | undefined> {
+    const [bill] = await db
+      .select()
+      .from(bills)
+      .where(and(eq(bills.id, id), eq(bills.userId, userId)));
+    return bill;
+  }
+
+  async getUpcomingBills(userId: string, daysAhead: number): Promise<Bill[]> {
+    const now = new Date();
+    const futureDate = new Date();
+    futureDate.setDate(now.getDate() + daysAhead);
+    
+    return await db
+      .select()
+      .from(bills)
+      .where(
+        and(
+          eq(bills.userId, userId),
+          eq(bills.isActive, true),
+          gte(bills.dueDate, now),
+          lte(bills.dueDate, futureDate)
+        )
+      )
+      .orderBy(bills.dueDate);
+  }
+
+  async createBill(bill: InsertBill): Promise<Bill> {
+    const [created] = await db.insert(bills).values(bill).returning();
+    return created;
+  }
+
+  async updateBill(id: string, userId: string, data: Partial<InsertBill>): Promise<Bill> {
+    const [updated] = await db
+      .update(bills)
+      .set({ ...data, updatedAt: new Date() })
+      .where(and(eq(bills.id, id), eq(bills.userId, userId)))
+      .returning();
+    return updated;
+  }
+
+  async markBillAsPaid(id: string, userId: string): Promise<Bill> {
+    const bill = await this.getBillById(id, userId);
+    if (!bill) {
+      throw new Error("Bill not found");
+    }
+
+    const now = new Date();
+    let nextDueDate = new Date(bill.dueDate);
+
+    // Calculate next due date based on frequency
+    switch (bill.frequency) {
+      case "weekly":
+        nextDueDate.setDate(nextDueDate.getDate() + 7);
+        break;
+      case "bi-weekly":
+        nextDueDate.setDate(nextDueDate.getDate() + 14);
+        break;
+      case "monthly":
+        nextDueDate.setMonth(nextDueDate.getMonth() + 1);
+        break;
+      case "quarterly":
+        nextDueDate.setMonth(nextDueDate.getMonth() + 3);
+        break;
+      case "semi-annually":
+        nextDueDate.setMonth(nextDueDate.getMonth() + 6);
+        break;
+      case "annually":
+        nextDueDate.setFullYear(nextDueDate.getFullYear() + 1);
+        break;
+      case "one-time":
+        // One-time bills get deactivated after payment
+        const [deactivated] = await db
+          .update(bills)
+          .set({
+            lastPaidDate: now,
+            isActive: false,
+            updatedAt: now,
+          })
+          .where(and(eq(bills.id, id), eq(bills.userId, userId)))
+          .returning();
+        return deactivated;
+    }
+
+    const [updated] = await db
+      .update(bills)
+      .set({
+        lastPaidDate: now,
+        dueDate: nextDueDate,
+        updatedAt: now,
+      })
+      .where(and(eq(bills.id, id), eq(bills.userId, userId)))
+      .returning();
+    return updated;
+  }
+
+  async deleteBill(id: string, userId: string): Promise<void> {
+    await db
+      .delete(bills)
+      .where(and(eq(bills.id, id), eq(bills.userId, userId)));
   }
 }
 

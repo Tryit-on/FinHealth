@@ -322,6 +322,9 @@ export const notificationTypes = [
   "budget_warning",
   "goal_achieved",
   "debt_reminder",
+  "bill_due_soon",
+  "bill_due_today",
+  "bill_overdue",
 ] as const;
 
 export const notifications = pgTable("notifications", {
@@ -341,6 +344,56 @@ export const insertNotificationSchema = createInsertSchema(notifications).omit({
 
 export type InsertNotification = z.infer<typeof insertNotificationSchema>;
 export type Notification = typeof notifications.$inferSelect;
+
+// ============================================================================
+// BILL PAYMENT REMINDERS
+// ============================================================================
+
+export const billFrequencies = [
+  "weekly",
+  "bi-weekly",
+  "monthly",
+  "quarterly",
+  "semi-annually",
+  "annually",
+  "one-time",
+] as const;
+
+export const billCategories = [
+  "Housing",
+  "Utilities",
+  "Insurance",
+  "Subscriptions",
+  "Transportation",
+  "Healthcare",
+  "Debt Payments",
+  "Other",
+] as const;
+
+export const bills = pgTable("bills", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  amount: numeric("amount", { precision: 12, scale: 2 }).notNull(),
+  dueDate: timestamp("due_date").notNull(), // Next due date
+  frequency: text("frequency").notNull(), // weekly, monthly, yearly, one-time, etc.
+  category: text("category").notNull(),
+  isAutoPay: boolean("is_auto_pay").default(false).notNull(),
+  lastPaidDate: timestamp("last_paid_date"),
+  notes: text("notes"),
+  isActive: boolean("is_active").default(true).notNull(),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
+export const insertBillSchema = createInsertSchema(bills).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
+export type InsertBill = z.infer<typeof insertBillSchema>;
+export type Bill = typeof bills.$inferSelect;
 
 // ============================================================================
 // BANK ACCOUNT LINKING (Stripe Financial Connections)
@@ -415,6 +468,7 @@ export const usersRelations = relations(users, ({ many }) => ({
   assets: many(assets),
   netWorthSnapshots: many(netWorthSnapshots),
   notifications: many(notifications),
+  bills: many(bills),
 }));
 
 export const incomeSourcesRelations = relations(incomeSources, ({ one }) => ({
@@ -500,5 +554,12 @@ export const bankTransactionsRelations = relations(bankTransactions, ({ one }) =
   linkedExpense: one(expenses, {
     fields: [bankTransactions.linkedExpenseId],
     references: [expenses.id],
+  }),
+}));
+
+export const billsRelations = relations(bills, ({ one }) => ({
+  user: one(users, {
+    fields: [bills.userId],
+    references: [users.id],
   }),
 }));

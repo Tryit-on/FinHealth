@@ -10,6 +10,7 @@ import {
   MessageSquare,
   FileText,
   Settings,
+  CalendarDays,
 } from "lucide-react";
 import { Link, useLocation } from "wouter";
 import {
@@ -68,6 +69,12 @@ const menuItems = [
     title: "Assets",
     url: "/assets",
     icon: Wallet,
+    group: "Planning",
+  },
+  {
+    title: "Bills",
+    url: "/bills",
+    icon: CalendarDays,
     group: "Planning",
   },
   {

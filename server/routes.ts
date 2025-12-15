@@ -12,6 +12,7 @@ import {
   insertGoalSchema,
   insertDebtSchema,
   insertLinkedAccountSchema,
+  insertBillSchema,
 } from "@shared/schema";
 
 export async function registerRoutes(app: Express): Promise<Server> {
@@ -994,6 +995,191 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (error) {
       console.error("Error disconnecting account:", error);
       res.status(500).json({ message: "Failed to disconnect account" });
+    }
+  });
+
+  // ============================================================================
+  // BILL PAYMENT REMINDER ROUTES
+  // ============================================================================
+
+  // Get all bills for user
+  app.get('/api/bills', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const bills = await storage.getBills(userId);
+      res.json(bills);
+    } catch (error) {
+      console.error("Error fetching bills:", error);
+      res.status(500).json({ message: "Failed to fetch bills" });
+    }
+  });
+
+  // Get upcoming bills (next X days)
+  app.get('/api/bills/upcoming', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const daysAhead = parseInt(req.query.days as string) || 7;
+      const bills = await storage.getUpcomingBills(userId, daysAhead);
+      res.json(bills);
+    } catch (error) {
+      console.error("Error fetching upcoming bills:", error);
+      res.status(500).json({ message: "Failed to fetch upcoming bills" });
+    }
+  });
+
+  // Create a new bill
+  app.post('/api/bills', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const requestData = {
+        ...req.body,
+        userId,
+        dueDate: req.body.dueDate ? new Date(req.body.dueDate) : undefined,
+        lastPaidDate: req.body.lastPaidDate ? new Date(req.body.lastPaidDate) : undefined,
+      };
+      const validatedData = insertBillSchema.parse(requestData);
+      const created = await storage.createBill(validatedData);
+      res.json(created);
+    } catch (error) {
+      console.error("Error creating bill:", error);
+      if (error instanceof Error && error.name === "ZodError") {
+        res.status(400).json({ message: "Validation failed", errors: error });
+      } else {
+        res.status(400).json({ message: "Invalid data" });
+      }
+    }
+  });
+
+  // Update a bill
+  app.patch('/api/bills/:id', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const { id } = req.params;
+      
+      const bill = await storage.getBillById(id, userId);
+      if (!bill) {
+        return res.status(404).json({ message: "Bill not found" });
+      }
+
+      const updateData = {
+        ...req.body,
+        dueDate: req.body.dueDate ? new Date(req.body.dueDate) : undefined,
+        lastPaidDate: req.body.lastPaidDate ? new Date(req.body.lastPaidDate) : undefined,
+      };
+      
+      const updated = await storage.updateBill(id, userId, updateData);
+      res.json(updated);
+    } catch (error) {
+      console.error("Error updating bill:", error);
+      res.status(500).json({ message: "Failed to update bill" });
+    }
+  });
+
+  // Mark a bill as paid
+  app.post('/api/bills/:id/pay', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const { id } = req.params;
+      
+      const bill = await storage.getBillById(id, userId);
+      if (!bill) {
+        return res.status(404).json({ message: "Bill not found" });
+      }
+
+      const updated = await storage.markBillAsPaid(id, userId);
+      res.json(updated);
+    } catch (error) {
+      console.error("Error marking bill as paid:", error);
+      res.status(500).json({ message: "Failed to mark bill as paid" });
+    }
+  });
+
+  // Delete a bill
+  app.delete('/api/bills/:id', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const { id } = req.params;
+      
+      const bill = await storage.getBillById(id, userId);
+      if (!bill) {
+        return res.status(404).json({ message: "Bill not found" });
+      }
+
+      await storage.deleteBill(id, userId);
+      res.json({ message: "Bill deleted" });
+    } catch (error) {
+      console.error("Error deleting bill:", error);
+      res.status(500).json({ message: "Failed to delete bill" });
+    }
+  });
+
+  // Check for upcoming bill reminders and create notifications
+  app.post('/api/bills/check-reminders', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+      
+      // Get all active bills
+      const bills = await storage.getBills(userId);
+      const notifications = [];
+
+      for (const bill of bills) {
+        const dueDate = new Date(bill.dueDate);
+        dueDate.setHours(0, 0, 0, 0);
+        
+        const daysUntilDue = Math.ceil((dueDate.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
+
+        // Skip bills that have already been paid this cycle (auto-pay handled separately)
+        if (bill.isAutoPay) continue;
+
+        if (daysUntilDue < 0) {
+          // Bill is overdue
+          const notification = await storage.createNotification({
+            userId,
+            type: "bill_overdue",
+            message: `${bill.name} bill of $${Number(bill.amount).toFixed(2)} was due ${Math.abs(daysUntilDue)} day(s) ago!`,
+            isRead: false,
+            relatedEntityId: bill.id,
+          });
+          notifications.push(notification);
+        } else if (daysUntilDue === 0) {
+          // Bill is due today
+          const notification = await storage.createNotification({
+            userId,
+            type: "bill_due_today",
+            message: `${bill.name} bill of $${Number(bill.amount).toFixed(2)} is due today!`,
+            isRead: false,
+            relatedEntityId: bill.id,
+          });
+          notifications.push(notification);
+        } else if (daysUntilDue <= 3) {
+          // Bill is due within 3 days
+          const notification = await storage.createNotification({
+            userId,
+            type: "bill_due_soon",
+            message: `${bill.name} bill of $${Number(bill.amount).toFixed(2)} is due in ${daysUntilDue} day(s).`,
+            isRead: false,
+            relatedEntityId: bill.id,
+          });
+          notifications.push(notification);
+        } else if (daysUntilDue <= 7) {
+          // Bill is due within 7 days
+          const notification = await storage.createNotification({
+            userId,
+            type: "bill_due_soon",
+            message: `${bill.name} bill of $${Number(bill.amount).toFixed(2)} is due in ${daysUntilDue} days.`,
+            isRead: false,
+            relatedEntityId: bill.id,
+          });
+          notifications.push(notification);
+        }
+      }
+
+      res.json({ notifications, count: notifications.length });
+    } catch (error) {
+      console.error("Error checking bill reminders:", error);
+      res.status(500).json({ message: "Failed to check bill reminders" });
     }
   });
 
