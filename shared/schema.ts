@@ -343,18 +343,19 @@ export type InsertNotification = z.infer<typeof insertNotificationSchema>;
 export type Notification = typeof notifications.$inferSelect;
 
 // ============================================================================
-// PLAID INTEGRATION - BANK ACCOUNT LINKING
+// BANK ACCOUNT LINKING (Stripe Financial Connections)
 // ============================================================================
+
+export const bankConnectionProviders = ["stripe", "manual"] as const;
 
 export const linkedAccounts = pgTable("linked_accounts", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   userId: varchar("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
-  plaidAccountId: varchar("plaid_account_id").notNull(),
-  plaidAccessToken: text("plaid_access_token").notNull(), // Encrypted in production
-  plaidItemId: varchar("plaid_item_id").notNull(),
+  provider: text("provider").notNull().default("stripe"), // stripe, manual
+  providerAccountId: varchar("provider_account_id").notNull(), // Stripe Financial Connections account ID
   institutionName: text("institution_name").notNull(),
   accountName: text("account_name"),
-  accountType: text("account_type").notNull(), // checking, savings, credit card, etc.
+  accountType: text("account_type").notNull(), // checking, savings, credit, etc.
   accountSubtype: text("account_subtype"),
   mask: varchar("mask"), // Last 4 digits
   currentBalance: numeric("current_balance", { precision: 12, scale: 2 }),
@@ -374,31 +375,31 @@ export const insertLinkedAccountSchema = createInsertSchema(linkedAccounts).omit
 export type InsertLinkedAccount = z.infer<typeof insertLinkedAccountSchema>;
 export type LinkedAccount = typeof linkedAccounts.$inferSelect;
 
-export const plaidTransactions = pgTable("plaid_transactions", {
+export const bankTransactions = pgTable("bank_transactions", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   userId: varchar("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
   linkedAccountId: varchar("linked_account_id").notNull().references(() => linkedAccounts.id, { onDelete: "cascade" }),
-  plaidTransactionId: varchar("plaid_transaction_id").unique().notNull(),
+  providerTransactionId: varchar("provider_transaction_id").unique().notNull(),
   amount: numeric("amount", { precision: 12, scale: 2 }).notNull(),
   date: timestamp("date").notNull(),
-  name: text("name").notNull(),
+  description: text("description").notNull(),
   merchantName: text("merchant_name"),
-  category: text("category").array(),
-  pending: boolean("pending").default(false).notNull(),
-  paymentChannel: text("payment_channel"), // online, in store, etc.
-  isoCurrencyCode: varchar("iso_currency_code"),
+  category: text("category"),
+  status: text("status").default("posted"), // pending, posted
+  transactionType: text("transaction_type"), // debit, credit
+  isoCurrencyCode: varchar("iso_currency_code").default("USD"),
   linkedExpenseId: varchar("linked_expense_id").references(() => expenses.id),
   importedToExpenses: boolean("imported_to_expenses").default(false).notNull(),
   createdAt: timestamp("created_at").defaultNow(),
 });
 
-export const insertPlaidTransactionSchema = createInsertSchema(plaidTransactions).omit({
+export const insertBankTransactionSchema = createInsertSchema(bankTransactions).omit({
   id: true,
   createdAt: true,
 });
 
-export type InsertPlaidTransaction = z.infer<typeof insertPlaidTransactionSchema>;
-export type PlaidTransaction = typeof plaidTransactions.$inferSelect;
+export type InsertBankTransaction = z.infer<typeof insertBankTransactionSchema>;
+export type BankTransaction = typeof bankTransactions.$inferSelect;
 
 // ============================================================================
 // RELATIONS
@@ -484,20 +485,20 @@ export const linkedAccountsRelations = relations(linkedAccounts, ({ one, many })
     fields: [linkedAccounts.userId],
     references: [users.id],
   }),
-  transactions: many(plaidTransactions),
+  transactions: many(bankTransactions),
 }));
 
-export const plaidTransactionsRelations = relations(plaidTransactions, ({ one }) => ({
+export const bankTransactionsRelations = relations(bankTransactions, ({ one }) => ({
   user: one(users, {
-    fields: [plaidTransactions.userId],
+    fields: [bankTransactions.userId],
     references: [users.id],
   }),
   linkedAccount: one(linkedAccounts, {
-    fields: [plaidTransactions.linkedAccountId],
+    fields: [bankTransactions.linkedAccountId],
     references: [linkedAccounts.id],
   }),
   linkedExpense: one(expenses, {
-    fields: [plaidTransactions.linkedExpenseId],
+    fields: [bankTransactions.linkedExpenseId],
     references: [expenses.id],
   }),
 }));

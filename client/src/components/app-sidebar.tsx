@@ -5,6 +5,7 @@ import {
   Target,
   CreditCard,
   Wallet,
+  Building2,
   PieChart,
   MessageSquare,
   FileText,
@@ -67,6 +68,12 @@ const menuItems = [
     title: "Assets",
     url: "/assets",
     icon: Wallet,
+    group: "Planning",
+  },
+  {
+    title: "Bank Accounts",
+    url: "/bank-accounts",
+    icon: Building2,
     group: "Planning",
   },
   {

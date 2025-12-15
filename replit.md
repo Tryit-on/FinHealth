@@ -63,6 +63,8 @@ Preferred communication style: Simple, everyday language.
 - `goals`: Financial goals with target amounts, current progress, and deadlines
 - `debts`: Debt tracking with original amounts, current balances, interest rates, and payment schedules
 - `ai_conversations`: Stores messages between users and the AI financial advisor
+- `linked_accounts`: Bank accounts linked via Stripe Financial Connections with provider-neutral schema
+- `bank_transactions`: Transactions imported from linked bank accounts with import status tracking
 
 **Data Types**: Extensive use of numeric types for financial precision, JSONB for flexible metadata storage, and enums for categorization (income categories, expense categories, debt types, goal types)
 
@@ -95,3 +97,5 @@ Preferred communication style: Simple, everyday language.
 **Font Services**: Google Fonts CDN for Inter and Roboto Mono typefaces
 
 **Development Tools**: Replit-specific Vite plugins for runtime error modals, cartographer (dependency visualization), and development banners
+
+**Stripe Financial Connections**: Used for bank account linking, enabling users to connect their bank accounts securely. The integration uses a provider-neutral architecture (`linked_accounts` and `bank_transactions` tables) to support potential future providers. Key files: `server/stripeClient.ts`, `server/webhookHandlers.ts`

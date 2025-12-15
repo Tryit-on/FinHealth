@@ -4,12 +4,14 @@ import { createServer, type Server } from "http";
 import { storage } from "./storage";
 import { setupAuth, isAuthenticated } from "./replitAuth";
 import { getFinancialAdvice } from "./openai";
+import { getUncachableStripeClient, getStripePublishableKey } from "./stripeClient";
 import { 
   insertIncomeSourceSchema,
   insertExpenseSchema,
   insertBudgetSchema,
   insertGoalSchema,
   insertDebtSchema,
+  insertLinkedAccountSchema,
 } from "@shared/schema";
 
 export async function registerRoutes(app: Express): Promise<Server> {
@@ -729,6 +731,269 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (error) {
       console.error("Error fetching reports:", error);
       res.status(500).json({ message: "Failed to fetch reports" });
+    }
+  });
+
+  // ============================================================================
+  // BANK ACCOUNT LINKING ROUTES (Stripe Financial Connections)
+  // ============================================================================
+
+  // Get Stripe publishable key for frontend
+  app.get('/api/stripe/publishable-key', isAuthenticated, async (req: any, res) => {
+    try {
+      const publishableKey = await getStripePublishableKey();
+      res.json({ publishableKey });
+    } catch (error) {
+      console.error("Error fetching Stripe publishable key:", error);
+      res.status(500).json({ message: "Failed to fetch Stripe configuration" });
+    }
+  });
+
+  // Create Financial Connections session
+  app.post('/api/bank-accounts/create-session', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const stripe = await getUncachableStripeClient();
+      
+      // Create a Financial Connections session
+      const session = await stripe.financialConnections.sessions.create({
+        account_holder: {
+          type: 'customer',
+          customer: undefined, // Will create customer if needed
+        },
+        permissions: ['balances', 'transactions'],
+        filters: {
+          countries: ['US'],
+        },
+      });
+
+      res.json({ 
+        clientSecret: session.client_secret,
+        sessionId: session.id 
+      });
+    } catch (error) {
+      console.error("Error creating Financial Connections session:", error);
+      res.status(500).json({ message: "Failed to create bank connection session" });
+    }
+  });
+
+  // Exchange session for linked accounts
+  app.post('/api/bank-accounts/link', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const { sessionId, accountIds } = req.body;
+
+      if (!accountIds || !Array.isArray(accountIds) || accountIds.length === 0) {
+        return res.status(400).json({ message: "No accounts selected" });
+      }
+
+      const stripe = await getUncachableStripeClient();
+      const linkedAccounts = [];
+
+      for (const accountId of accountIds) {
+        // Get account details from Stripe
+        const account = await stripe.financialConnections.accounts.retrieve(accountId);
+        
+        // Store in our database
+        const balance = account.balance as any;
+        const linkedAccount = await storage.createLinkedAccount({
+          userId,
+          provider: "stripe",
+          providerAccountId: account.id,
+          institutionName: account.institution_name || "Unknown Bank",
+          accountName: account.display_name || account.last4 || "Account",
+          accountType: account.subcategory || account.category || "checking",
+          accountSubtype: account.subcategory || null,
+          mask: account.last4 || null,
+          currentBalance: balance?.current ? (Number(balance.current) / 100).toString() : null,
+          availableBalance: balance?.cash?.available ? (Number(balance.cash.available) / 100).toString() : null,
+          isActive: true,
+          lastSyncedAt: new Date(),
+        });
+
+        linkedAccounts.push(linkedAccount);
+      }
+
+      res.json({ linkedAccounts });
+    } catch (error) {
+      console.error("Error linking bank accounts:", error);
+      res.status(500).json({ message: "Failed to link bank accounts" });
+    }
+  });
+
+  // Get linked accounts
+  app.get('/api/bank-accounts', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const accounts = await storage.getLinkedAccounts(userId);
+      res.json(accounts);
+    } catch (error) {
+      console.error("Error fetching linked accounts:", error);
+      res.status(500).json({ message: "Failed to fetch linked accounts" });
+    }
+  });
+
+  // Sync account balances
+  app.post('/api/bank-accounts/:id/sync', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const { id } = req.params;
+
+      const account = await storage.getLinkedAccountById(id, userId);
+      if (!account) {
+        return res.status(404).json({ message: "Account not found" });
+      }
+
+      const stripe = await getUncachableStripeClient();
+      
+      // Refresh balances from Stripe
+      const stripeAccount = await stripe.financialConnections.accounts.retrieve(account.providerAccountId);
+      const balance = stripeAccount.balance as any;
+      
+      await storage.updateLinkedAccountBalance(
+        id,
+        userId,
+        balance?.current ? Number(balance.current) / 100 : 0,
+        balance?.cash?.available ? Number(balance.cash.available) / 100 : 0
+      );
+
+      const updatedAccount = await storage.getLinkedAccountById(id, userId);
+      res.json(updatedAccount);
+    } catch (error) {
+      console.error("Error syncing account:", error);
+      res.status(500).json({ message: "Failed to sync account" });
+    }
+  });
+
+  // Get transactions for a linked account
+  app.get('/api/bank-accounts/:id/transactions', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const { id } = req.params;
+
+      const account = await storage.getLinkedAccountById(id, userId);
+      if (!account) {
+        return res.status(404).json({ message: "Account not found" });
+      }
+
+      const transactions = await storage.getBankTransactions(userId, id);
+      res.json(transactions);
+    } catch (error) {
+      console.error("Error fetching transactions:", error);
+      res.status(500).json({ message: "Failed to fetch transactions" });
+    }
+  });
+
+  // Sync transactions from Stripe
+  app.post('/api/bank-accounts/:id/sync-transactions', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const { id } = req.params;
+
+      const account = await storage.getLinkedAccountById(id, userId);
+      if (!account) {
+        return res.status(404).json({ message: "Account not found" });
+      }
+
+      const stripe = await getUncachableStripeClient();
+      
+      // Fetch transactions from Stripe Financial Connections
+      const transactions = await stripe.financialConnections.transactions.list({
+        account: account.providerAccountId,
+        limit: 100,
+      });
+
+      const syncedTransactions = [];
+      for (const txn of transactions.data) {
+        // Check if we already have this transaction
+        const existing = await storage.getBankTransactionByProviderId(txn.id);
+        if (existing) continue;
+
+        const txnData = txn as any;
+        const bankTransaction = await storage.createBankTransaction({
+          userId,
+          linkedAccountId: id,
+          providerTransactionId: txn.id,
+          amount: (txn.amount / 100).toString(),
+          date: new Date(txn.transacted_at * 1000),
+          description: txn.description,
+          merchantName: null,
+          category: txnData.category || null,
+          status: txn.status,
+          transactionType: txn.amount < 0 ? 'debit' : 'credit',
+          isoCurrencyCode: txn.currency?.toUpperCase() || 'USD',
+          importedToExpenses: false,
+        });
+
+        syncedTransactions.push(bankTransaction);
+      }
+
+      await storage.updateLinkedAccountSyncTime(id, userId);
+
+      res.json({ 
+        message: `Synced ${syncedTransactions.length} new transactions`,
+        transactions: syncedTransactions 
+      });
+    } catch (error) {
+      console.error("Error syncing transactions:", error);
+      res.status(500).json({ message: "Failed to sync transactions" });
+    }
+  });
+
+  // Import transaction as expense
+  app.post('/api/bank-transactions/:id/import', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const { id } = req.params;
+      const { category } = req.body;
+
+      const transactions = await storage.getBankTransactions(userId);
+      const transaction = transactions.find(t => t.id === id);
+      
+      if (!transaction) {
+        return res.status(404).json({ message: "Transaction not found" });
+      }
+
+      if (transaction.importedToExpenses) {
+        return res.status(400).json({ message: "Transaction already imported" });
+      }
+
+      // Create expense from transaction
+      const expense = await storage.createExpense({
+        userId,
+        category: category || "Other",
+        description: transaction.description,
+        amount: Math.abs(Number(transaction.amount)).toString(),
+        date: new Date(transaction.date),
+        isRecurring: false,
+      });
+
+      // Mark transaction as imported
+      await storage.markTransactionAsImported(id, userId, expense.id);
+
+      res.json({ expense });
+    } catch (error) {
+      console.error("Error importing transaction:", error);
+      res.status(500).json({ message: "Failed to import transaction" });
+    }
+  });
+
+  // Deactivate linked account
+  app.delete('/api/bank-accounts/:id', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const { id } = req.params;
+
+      const account = await storage.getLinkedAccountById(id, userId);
+      if (!account) {
+        return res.status(404).json({ message: "Account not found" });
+      }
+
+      await storage.deactivateLinkedAccount(id, userId);
+      res.json({ message: "Account disconnected" });
+    } catch (error) {
+      console.error("Error disconnecting account:", error);
+      res.status(500).json({ message: "Failed to disconnect account" });
     }
   });
 

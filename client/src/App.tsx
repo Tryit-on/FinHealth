@@ -16,6 +16,7 @@ import Budgets from "@/pages/budgets";
 import Goals from "@/pages/goals";
 import Debts from "@/pages/debts";
 import Assets from "@/pages/assets";
+import BankAccounts from "@/pages/bank-accounts";
 import Advisor from "@/pages/advisor";
 import Reports from "@/pages/reports";
 import NotFound from "@/pages/not-found";
@@ -41,6 +42,7 @@ function Router() {
       <Route path="/goals" component={Goals} />
       <Route path="/debts" component={Debts} />
       <Route path="/assets" component={Assets} />
+      <Route path="/bank-accounts" component={BankAccounts} />
       <Route path="/advisor" component={Advisor} />
       <Route path="/reports" component={Reports} />
       <Route component={NotFound} />

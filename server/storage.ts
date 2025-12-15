@@ -11,7 +11,7 @@ import {
   netWorthSnapshots,
   notifications,
   linkedAccounts,
-  plaidTransactions,
+  bankTransactions,
   type User,
   type UpsertUser,
   type IncomeSource,
@@ -34,8 +34,8 @@ import {
   type InsertNotification,
   type LinkedAccount,
   type InsertLinkedAccount,
-  type PlaidTransaction,
-  type InsertPlaidTransaction,
+  type BankTransaction,
+  type InsertBankTransaction,
 } from "@shared/schema";
 import { db } from "./db";
 import { eq, and, desc, gte, lte, sql } from "drizzle-orm";
@@ -93,7 +93,7 @@ export interface IStorage {
   markNotificationAsRead(id: string, userId: string): Promise<void>;
   markAllNotificationsAsRead(userId: string): Promise<void>;
   
-  // Plaid Integration operations
+  // Bank Account Linking operations (Stripe Financial Connections)
   getLinkedAccounts(userId: string): Promise<LinkedAccount[]>;
   getLinkedAccountById(id: string, userId: string): Promise<LinkedAccount | undefined>;
   createLinkedAccount(account: InsertLinkedAccount): Promise<LinkedAccount>;
@@ -101,9 +101,9 @@ export interface IStorage {
   updateLinkedAccountSyncTime(id: string, userId: string): Promise<void>;
   deactivateLinkedAccount(id: string, userId: string): Promise<void>;
   deleteLinkedAccount(id: string, userId: string): Promise<void>;
-  getPlaidTransactions(userId: string, linkedAccountId?: string): Promise<PlaidTransaction[]>;
-  getPlaidTransactionByPlaidId(plaidTransactionId: string): Promise<PlaidTransaction | undefined>;
-  createPlaidTransaction(transaction: InsertPlaidTransaction): Promise<PlaidTransaction>;
+  getBankTransactions(userId: string, linkedAccountId?: string): Promise<BankTransaction[]>;
+  getBankTransactionByProviderId(providerTransactionId: string): Promise<BankTransaction | undefined>;
+  createBankTransaction(transaction: InsertBankTransaction): Promise<BankTransaction>;
   markTransactionAsImported(id: string, userId: string, linkedExpenseId: string): Promise<void>;
 }
 
@@ -435,7 +435,7 @@ export class DatabaseStorage implements IStorage {
   }
 
   // ============================================================================
-  // PLAID INTEGRATION OPERATIONS
+  // BANK ACCOUNT LINKING OPERATIONS (Stripe Financial Connections)
   // ============================================================================
 
   async getLinkedAccounts(userId: string): Promise<LinkedAccount[]> {
@@ -505,37 +505,37 @@ export class DatabaseStorage implements IStorage {
       .where(and(eq(linkedAccounts.id, id), eq(linkedAccounts.userId, userId)));
   }
 
-  async getPlaidTransactions(userId: string, linkedAccountId?: string): Promise<PlaidTransaction[]> {
+  async getBankTransactions(userId: string, linkedAccountId?: string): Promise<BankTransaction[]> {
     if (linkedAccountId) {
       return await db
         .select()
-        .from(plaidTransactions)
+        .from(bankTransactions)
         .where(
           and(
-            eq(plaidTransactions.userId, userId),
-            eq(plaidTransactions.linkedAccountId, linkedAccountId)
+            eq(bankTransactions.userId, userId),
+            eq(bankTransactions.linkedAccountId, linkedAccountId)
           )
         )
-        .orderBy(desc(plaidTransactions.date));
+        .orderBy(desc(bankTransactions.date));
     }
     return await db
       .select()
-      .from(plaidTransactions)
-      .where(eq(plaidTransactions.userId, userId))
-      .orderBy(desc(plaidTransactions.date));
+      .from(bankTransactions)
+      .where(eq(bankTransactions.userId, userId))
+      .orderBy(desc(bankTransactions.date));
   }
 
-  async getPlaidTransactionByPlaidId(plaidTransactionId: string): Promise<PlaidTransaction | undefined> {
+  async getBankTransactionByProviderId(providerTransactionId: string): Promise<BankTransaction | undefined> {
     const [transaction] = await db
       .select()
-      .from(plaidTransactions)
-      .where(eq(plaidTransactions.plaidTransactionId, plaidTransactionId));
+      .from(bankTransactions)
+      .where(eq(bankTransactions.providerTransactionId, providerTransactionId));
     return transaction;
   }
 
-  async createPlaidTransaction(transaction: InsertPlaidTransaction): Promise<PlaidTransaction> {
+  async createBankTransaction(transaction: InsertBankTransaction): Promise<BankTransaction> {
     const [created] = await db
-      .insert(plaidTransactions)
+      .insert(bankTransactions)
       .values(transaction)
       .returning();
     return created;
@@ -543,12 +543,12 @@ export class DatabaseStorage implements IStorage {
 
   async markTransactionAsImported(id: string, userId: string, linkedExpenseId: string): Promise<void> {
     await db
-      .update(plaidTransactions)
+      .update(bankTransactions)
       .set({
         importedToExpenses: true,
         linkedExpenseId,
       })
-      .where(and(eq(plaidTransactions.id, id), eq(plaidTransactions.userId, userId)));
+      .where(and(eq(bankTransactions.id, id), eq(bankTransactions.userId, userId)));
   }
 }
 
