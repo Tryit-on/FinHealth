@@ -11,6 +11,7 @@ import {
   FileText,
   Settings,
   CalendarDays,
+  Crown,
 } from "lucide-react";
 import { Link, useLocation } from "wouter";
 import {
@@ -94,6 +95,12 @@ const menuItems = [
     url: "/reports",
     icon: FileText,
     group: "Insights",
+  },
+  {
+    title: "Subscription",
+    url: "/subscription",
+    icon: Crown,
+    group: "Account",
   },
 ];
 

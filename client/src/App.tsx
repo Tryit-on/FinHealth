@@ -20,6 +20,7 @@ import Bills from "@/pages/bills";
 import BankAccounts from "@/pages/bank-accounts";
 import Advisor from "@/pages/advisor";
 import Reports from "@/pages/reports";
+import Subscription from "@/pages/subscription";
 import NotFound from "@/pages/not-found";
 
 function Router() {
@@ -47,6 +48,7 @@ function Router() {
       <Route path="/bank-accounts" component={BankAccounts} />
       <Route path="/advisor" component={Advisor} />
       <Route path="/reports" component={Reports} />
+      <Route path="/subscription" component={Subscription} />
       <Route component={NotFound} />
     </Switch>
   );

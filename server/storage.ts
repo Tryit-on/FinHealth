@@ -117,6 +117,13 @@ export interface IStorage {
   updateBill(id: string, userId: string, data: Partial<InsertBill>): Promise<Bill>;
   markBillAsPaid(id: string, userId: string): Promise<Bill>;
   deleteBill(id: string, userId: string): Promise<void>;
+
+  // Stripe subscription operations
+  updateUserStripeCustomerId(userId: string, stripeCustomerId: string): Promise<User>;
+  updateUserStripeSubscriptionId(userId: string, stripeSubscriptionId: string): Promise<User>;
+  getStripeProducts(): Promise<any[]>;
+  getStripeProductsWithPrices(): Promise<any[]>;
+  getStripeSubscription(subscriptionId: string): Promise<any>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -675,6 +682,66 @@ export class DatabaseStorage implements IStorage {
     await db
       .delete(bills)
       .where(and(eq(bills.id, id), eq(bills.userId, userId)));
+  }
+
+  // ============================================================================
+  // STRIPE SUBSCRIPTION OPERATIONS
+  // ============================================================================
+
+  async updateUserStripeCustomerId(userId: string, stripeCustomerId: string): Promise<User> {
+    const [updated] = await db
+      .update(users)
+      .set({ stripeCustomerId, updatedAt: new Date() })
+      .where(eq(users.id, userId))
+      .returning();
+    return updated;
+  }
+
+  async updateUserStripeSubscriptionId(userId: string, stripeSubscriptionId: string): Promise<User> {
+    const [updated] = await db
+      .update(users)
+      .set({ stripeSubscriptionId, updatedAt: new Date() })
+      .where(eq(users.id, userId))
+      .returning();
+    return updated;
+  }
+
+  async getStripeProducts(): Promise<any[]> {
+    const result = await db.execute(
+      sql`SELECT * FROM stripe.products WHERE active = true ORDER BY name`
+    );
+    return result.rows;
+  }
+
+  async getStripeProductsWithPrices(): Promise<any[]> {
+    const result = await db.execute(
+      sql`
+        SELECT 
+          p.id as product_id,
+          p.name as product_name,
+          p.description as product_description,
+          p.active as product_active,
+          p.metadata as product_metadata,
+          pr.id as price_id,
+          pr.unit_amount,
+          pr.currency,
+          pr.recurring,
+          pr.active as price_active,
+          pr.metadata as price_metadata
+        FROM stripe.products p
+        LEFT JOIN stripe.prices pr ON pr.product = p.id AND pr.active = true
+        WHERE p.active = true
+        ORDER BY p.name, pr.unit_amount
+      `
+    );
+    return result.rows;
+  }
+
+  async getStripeSubscription(subscriptionId: string): Promise<any> {
+    const result = await db.execute(
+      sql`SELECT * FROM stripe.subscriptions WHERE id = ${subscriptionId}`
+    );
+    return result.rows[0] || null;
   }
 }
 

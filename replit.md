@@ -99,3 +99,5 @@ Preferred communication style: Simple, everyday language.
 **Development Tools**: Replit-specific Vite plugins for runtime error modals, cartographer (dependency visualization), and development banners
 
 **Stripe Financial Connections**: Used for bank account linking, enabling users to connect their bank accounts securely. The integration uses a provider-neutral architecture (`linked_accounts` and `bank_transactions` tables) to support potential future providers. Key files: `server/stripeClient.ts`, `server/webhookHandlers.ts`
+
+**Stripe Subscription Billing**: Three-tier subscription system (Free $0/mo, Pro $9.99/mo or $79.99/yr, Premium $24.99/mo or $199.99/yr) using `stripe-replit-sync` for webhook processing and data synchronization. Products are seeded via `server/seed-products.ts`. Subscription data is synced to PostgreSQL `stripe` schema (stripe.products, stripe.prices, stripe.subscriptions). Key files: `server/stripeService.ts`, `server/seed-products.ts`, `client/src/pages/subscription.tsx`. Critical: webhook route must be registered BEFORE express.json() middleware; never insert directly into stripe schema tables.
