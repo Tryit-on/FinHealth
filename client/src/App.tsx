@@ -68,18 +68,21 @@ function AppContent() {
   }
 
   return (
-    <SidebarProvider style={style as React.CSSProperties}>
+    <SidebarProvider defaultOpen={true} style={style as React.CSSProperties}>
       <div className="flex h-screen w-full">
         <AppSidebar />
-        <div className="flex flex-col flex-1">
-          <header className="flex items-center justify-between p-4 border-b bg-background">
-            <SidebarTrigger data-testid="button-sidebar-toggle" />
+        <div className="flex flex-col flex-1 min-w-0">
+          <header className="sticky top-0 z-50 flex items-center justify-between gap-2 p-3 border-b bg-background">
+            <div className="flex items-center gap-2">
+              <SidebarTrigger data-testid="button-sidebar-toggle" />
+              <span className="text-sm font-medium text-muted-foreground hidden sm:inline">FinHealth</span>
+            </div>
             <div className="flex items-center gap-2">
               <NotificationsDropdown />
               <ThemeToggle />
             </div>
           </header>
-          <main className="flex-1 overflow-auto p-8">
+          <main className="flex-1 overflow-auto p-4 md:p-8">
             <Router />
           </main>
         </div>

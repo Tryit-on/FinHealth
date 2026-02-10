@@ -1285,12 +1285,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const stripe = await getUncachableStripeClient();
       const subscriptions = await stripe.subscriptions.list({
         customer: user.stripeCustomerId,
-        status: 'active',
         limit: 1,
       });
 
-      if (subscriptions.data.length > 0) {
-        const subscription = subscriptions.data[0];
+      const validSubscriptions = subscriptions.data.filter(
+        (s) => s.status === 'active' || s.status === 'trialing'
+      );
+
+      if (validSubscriptions.length > 0) {
+        const subscription = validSubscriptions[0];
         await storage.updateUserStripeSubscriptionId(userId, subscription.id);
         return res.json({ subscription });
       }

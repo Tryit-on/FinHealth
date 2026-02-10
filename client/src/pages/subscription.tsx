@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useLocation } from "wouter";
-import { Check, Zap, Crown, Star, Loader2, ExternalLink } from "lucide-react";
+import { Check, Zap, Crown, Star, Loader2, ExternalLink, Gift } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -164,6 +164,20 @@ export default function Subscription() {
         </p>
       </div>
 
+      <Card className="border-primary/30 bg-primary/5">
+        <CardContent className="flex items-center gap-3 pt-6">
+          <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary/10 text-primary shrink-0">
+            <Gift className="h-5 w-5" />
+          </div>
+          <div>
+            <p className="font-medium" data-testid="text-trial-promo">First month free for all new subscribers</p>
+            <p className="text-sm text-muted-foreground">
+              Try any paid plan free for 30 days. No charge until your trial ends.
+            </p>
+          </div>
+        </CardContent>
+      </Card>
+
       {checkoutSuccess && (
         <Card className="border-green-500/50 bg-green-50 dark:bg-green-950/20">
           <CardContent className="flex items-center gap-3 pt-6">
@@ -198,8 +212,8 @@ export default function Subscription() {
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="flex items-center gap-3 flex-wrap">
-              <Badge variant={subscription.status === "active" ? "default" : "secondary"}>
-                {subscription.status.charAt(0).toUpperCase() + subscription.status.slice(1)}
+              <Badge variant={subscription.status === "active" || subscription.status === "trialing" ? "default" : "secondary"}>
+                {subscription.status === "trialing" ? "Free Trial" : subscription.status.charAt(0).toUpperCase() + subscription.status.slice(1)}
               </Badge>
               {subscription.cancel_at_period_end && (
                 <Badge variant="destructive">Cancels at period end</Badge>
@@ -315,7 +329,7 @@ export default function Subscription() {
                       {checkoutMutation.isPending ? (
                         <Loader2 className="h-4 w-4 mr-2 animate-spin" />
                       ) : null}
-                      Subscribe
+                      Start Free Trial
                     </Button>
                   ) : (
                     <Button
