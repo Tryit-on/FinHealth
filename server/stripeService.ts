@@ -1,4 +1,3 @@
-import { storage } from './storage';
 import { getUncachableStripeClient } from './stripeClient';
 
 export class StripeService {
@@ -34,7 +33,12 @@ export class StripeService {
   }
 
   async getSubscription(subscriptionId: string) {
-    return await storage.getStripeSubscription(subscriptionId);
+    const stripe = await getUncachableStripeClient();
+    try {
+      return await stripe.subscriptions.retrieve(subscriptionId);
+    } catch {
+      return null;
+    }
   }
 }
 

@@ -1,23 +1,63 @@
 import { useState, useRef, useEffect } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { Send, Sparkles, AlertCircle } from "lucide-react";
+import { Link } from "wouter";
+import { Send, Sparkles, Crown, Lock } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { useToast } from "@/hooks/use-toast";
+import { useAuth } from "@/hooks/useAuth";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { isUnauthorizedError } from "@/lib/authUtils";
 import type { AiConversation } from "@shared/schema";
+
+function UpgradeGate() {
+  return (
+    <div className="flex flex-col items-center justify-center h-full text-center px-6 py-12">
+      <div className="flex h-16 w-16 items-center justify-center rounded-full bg-primary/10 mb-4">
+        <Lock className="h-8 w-8 text-primary" />
+      </div>
+      <h2 className="text-xl font-bold mb-2">AI Advisor is a Plus feature</h2>
+      <p className="text-muted-foreground text-sm max-w-sm mb-6">
+        Upgrade to FinHealth UK Plus to get personalised financial advice powered by AI — aware of UK tax rules, ISA allowances, and HMRC deadlines.
+      </p>
+      <div className="space-y-2 text-sm text-muted-foreground mb-8">
+        {[
+          "UK-specific tax and ISA guidance",
+          "Pension and retirement planning",
+          "Debt reduction strategies",
+          "Budget optimisation tips",
+        ].map(f => (
+          <div key={f} className="flex items-center gap-2 justify-center">
+            <Crown className="h-3.5 w-3.5 text-primary shrink-0" />
+            <span>{f}</span>
+          </div>
+        ))}
+      </div>
+      <Link href="/subscription">
+        <Button size="lg" className="gap-2">
+          <Crown className="h-4 w-4" />
+          Upgrade to Plus — £4.99/month
+        </Button>
+      </Link>
+      <p className="text-xs text-muted-foreground mt-3">Cancel anytime. No long-term commitment.</p>
+    </div>
+  );
+}
 
 export default function Advisor() {
   const [message, setMessage] = useState("");
   const scrollRef = useRef<HTMLDivElement>(null);
   const { toast } = useToast();
+  const { user } = useAuth();
+
+  const isPlus = user?.subscriptionStatus === "active" || user?.subscriptionStatus === "trialing";
 
   const { data: conversations, isLoading } = useQuery<AiConversation[]>({
     queryKey: ["/api/advisor"],
+    enabled: isPlus,
   });
 
   const sendMutation = useMutation({
@@ -35,9 +75,7 @@ export default function Advisor() {
           description: "You are logged out. Logging in again...",
           variant: "destructive",
         });
-        setTimeout(() => {
-          window.location.href = "/api/login";
-        }, 500);
+        setTimeout(() => { window.location.href = "/"; }, 500);
         return;
       }
       toast({
@@ -49,12 +87,10 @@ export default function Advisor() {
   });
 
   const handleSend = () => {
-    if (message.trim()) {
-      sendMutation.mutate(message.trim());
-    }
+    if (message.trim()) sendMutation.mutate(message.trim());
   };
 
-  const handleKeyPress = (e: React.KeyboardEvent) => {
+  const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       handleSend();
@@ -69,163 +105,135 @@ export default function Advisor() {
 
   return (
     <div className="space-y-8">
-      {/* Page Header */}
       <div>
         <h1 className="text-4xl font-bold tracking-tight mb-2 flex items-center gap-3">
           <Sparkles className="h-10 w-10 text-primary" />
           AI Financial Advisor
+          {isPlus && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2.5 py-0.5 text-xs font-medium text-primary">
+              <Crown className="h-3 w-3" />Plus
+            </span>
+          )}
         </h1>
         <p className="text-muted-foreground">
-          Get personalized financial advice based on your spending habits and goals
+          Get personalised financial advice based on your spending habits and goals
         </p>
       </div>
 
-      {/* Chat Interface */}
       <Card className="flex flex-col" style={{ height: "calc(100vh - 280px)" }}>
         <CardHeader className="border-b">
           <CardTitle className="text-lg">Financial Advice Chat</CardTitle>
         </CardHeader>
-        <CardContent className="flex-1 p-0 flex flex-col">
-          <ScrollArea className="flex-1 p-6" ref={scrollRef}>
-            {isLoading ? (
-              <div className="space-y-4">
-                {[1, 2, 3].map((i) => (
-                  <Skeleton key={i} className="h-24 w-full" />
-                ))}
-              </div>
-            ) : conversations && conversations.length > 0 ? (
-              <div className="space-y-6">
-                {conversations.map((conv) => (
-                  <div key={conv.id} className="space-y-4">
-                    {/* User Message */}
-                    <div className="flex justify-end">
-                      <div className="max-w-[80%] rounded-lg bg-primary text-primary-foreground p-4">
-                        <p className="text-sm">{conv.message}</p>
-                      </div>
-                    </div>
-                    
-                    {/* AI Response */}
-                    <div className="flex justify-start">
-                      <div className="max-w-[80%] rounded-lg bg-muted p-4">
-                        <div className="flex items-start gap-3">
-                          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
-                            <Sparkles className="h-4 w-4" />
-                          </div>
-                          <div className="flex-1 space-y-2">
-                            <p className="text-sm font-medium">AI Advisor</p>
-                            <p className="text-sm text-muted-foreground whitespace-pre-wrap">
-                              {conv.response}
-                            </p>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
+        <CardContent className="flex-1 p-0 flex flex-col overflow-hidden">
+          {!isPlus ? (
+            <UpgradeGate />
+          ) : (
+            <>
+              <ScrollArea className="flex-1 p-6" ref={scrollRef}>
+                {isLoading ? (
+                  <div className="space-y-4">
+                    {[1, 2, 3].map((i) => <Skeleton key={i} className="h-24 w-full" />)}
                   </div>
-                ))}
-                
-                {/* Loading Message */}
-                {sendMutation.isPending && (
-                  <div className="flex justify-start">
-                    <div className="max-w-[80%] rounded-lg bg-muted p-4">
-                      <div className="flex items-start gap-3">
-                        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
-                          <Sparkles className="h-4 w-4 animate-pulse" />
+                ) : conversations && conversations.length > 0 ? (
+                  <div className="space-y-6">
+                    {conversations.map((conv) => (
+                      <div key={conv.id} className="space-y-4">
+                        <div className="flex justify-end">
+                          <div className="max-w-[80%] rounded-lg bg-primary text-primary-foreground p-4">
+                            <p className="text-sm">{conv.message}</p>
+                          </div>
                         </div>
-                        <div className="flex-1">
-                          <p className="text-sm font-medium mb-2">AI Advisor</p>
-                          <div className="flex gap-1">
-                            <div className="h-2 w-2 rounded-full bg-primary/50 animate-bounce" style={{ animationDelay: "0ms" }} />
-                            <div className="h-2 w-2 rounded-full bg-primary/50 animate-bounce" style={{ animationDelay: "150ms" }} />
-                            <div className="h-2 w-2 rounded-full bg-primary/50 animate-bounce" style={{ animationDelay: "300ms" }} />
+                        <div className="flex justify-start">
+                          <div className="max-w-[80%] rounded-lg bg-muted p-4">
+                            <div className="flex items-start gap-3">
+                              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
+                                <Sparkles className="h-4 w-4" />
+                              </div>
+                              <div className="flex-1 space-y-2">
+                                <p className="text-sm font-medium">AI Advisor</p>
+                                <p className="text-sm text-muted-foreground whitespace-pre-wrap">{conv.response}</p>
+                              </div>
+                            </div>
                           </div>
                         </div>
                       </div>
+                    ))}
+                    {sendMutation.isPending && (
+                      <div className="flex justify-start">
+                        <div className="max-w-[80%] rounded-lg bg-muted p-4">
+                          <div className="flex items-start gap-3">
+                            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
+                              <Sparkles className="h-4 w-4 animate-pulse" />
+                            </div>
+                            <div className="flex-1">
+                              <p className="text-sm font-medium mb-2">AI Advisor</p>
+                              <div className="flex gap-1">
+                                <div className="h-2 w-2 rounded-full bg-primary/50 animate-bounce" style={{ animationDelay: "0ms" }} />
+                                <div className="h-2 w-2 rounded-full bg-primary/50 animate-bounce" style={{ animationDelay: "150ms" }} />
+                                <div className="h-2 w-2 rounded-full bg-primary/50 animate-bounce" style={{ animationDelay: "300ms" }} />
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="flex flex-col items-center justify-center h-full text-muted-foreground">
+                    <Sparkles className="h-16 w-16 mb-4 opacity-50" />
+                    <p className="text-lg font-medium mb-2">Start a conversation</p>
+                    <p className="text-sm text-center max-w-md">
+                      Ask me anything about UK tax, ISAs, pensions, budgeting, or managing your finances.
+                    </p>
+                    <div className="mt-8 grid grid-cols-1 md:grid-cols-2 gap-3 w-full max-w-2xl">
+                      {[
+                        { label: "ISA Strategy", desc: "Make the most of your £20k allowance", msg: "How should I use my ISA allowance this tax year?" },
+                        { label: "Debt vs Savings", desc: "Learn the best approach", msg: "What should I prioritise: saving or paying off debt?" },
+                        { label: "Emergency Fund", desc: "Calculate your target amount", msg: "How much should I save for an emergency fund in the UK?" },
+                        { label: "Pension Planning", desc: "Retirement readiness check", msg: "Am I saving enough into my pension?" },
+                      ].map(s => (
+                        <Button
+                          key={s.label}
+                          variant="outline"
+                          className="h-auto p-4 text-left justify-start"
+                          onClick={() => setMessage(s.msg)}
+                        >
+                          <div>
+                            <p className="font-medium text-sm">{s.label}</p>
+                            <p className="text-xs text-muted-foreground">{s.desc}</p>
+                          </div>
+                        </Button>
+                      ))}
                     </div>
                   </div>
                 )}
-              </div>
-            ) : (
-              <div className="flex flex-col items-center justify-center h-full text-muted-foreground">
-                <Sparkles className="h-16 w-16 mb-4 opacity-50" />
-                <p className="text-lg font-medium mb-2">Start a conversation</p>
-                <p className="text-sm text-center max-w-md">
-                  Ask me anything about budgeting, saving, investing, or managing your finances. 
-                  I'm here to provide personalized advice based on your financial data.
-                </p>
-                <div className="mt-8 grid grid-cols-1 md:grid-cols-2 gap-3 w-full max-w-2xl">
+              </ScrollArea>
+
+              <div className="border-t p-4">
+                <div className="flex gap-2">
+                  <Input
+                    placeholder="Ask me anything about your finances..."
+                    value={message}
+                    onChange={(e) => setMessage(e.target.value)}
+                    onKeyDown={handleKeyDown}
+                    disabled={sendMutation.isPending}
+                    data-testid="input-advisor-message"
+                    className="flex-1"
+                  />
                   <Button
-                    variant="outline"
-                    className="h-auto p-4 text-left justify-start"
-                    onClick={() => setMessage("How can I better manage my expenses?")}
-                    data-testid="button-suggestion-expenses"
+                    onClick={handleSend}
+                    disabled={sendMutation.isPending || !message.trim()}
+                    data-testid="button-send-message"
                   >
-                    <div>
-                      <p className="font-medium text-sm">Manage Expenses</p>
-                      <p className="text-xs text-muted-foreground">Get tips on reducing spending</p>
-                    </div>
-                  </Button>
-                  <Button
-                    variant="outline"
-                    className="h-auto p-4 text-left justify-start"
-                    onClick={() => setMessage("What should I prioritize: saving or paying off debt?")}
-                    data-testid="button-suggestion-debt"
-                  >
-                    <div>
-                      <p className="font-medium text-sm">Debt vs Savings</p>
-                      <p className="text-xs text-muted-foreground">Learn the best approach</p>
-                    </div>
-                  </Button>
-                  <Button
-                    variant="outline"
-                    className="h-auto p-4 text-left justify-start"
-                    onClick={() => setMessage("How much should I save for an emergency fund?")}
-                    data-testid="button-suggestion-emergency"
-                  >
-                    <div>
-                      <p className="font-medium text-sm">Emergency Fund</p>
-                      <p className="text-xs text-muted-foreground">Calculate your target amount</p>
-                    </div>
-                  </Button>
-                  <Button
-                    variant="outline"
-                    className="h-auto p-4 text-left justify-start"
-                    onClick={() => setMessage("Give me investment advice for beginners")}
-                    data-testid="button-suggestion-investing"
-                  >
-                    <div>
-                      <p className="font-medium text-sm">Start Investing</p>
-                      <p className="text-xs text-muted-foreground">Beginner-friendly guidance</p>
-                    </div>
+                    <Send className="h-4 w-4" />
                   </Button>
                 </div>
+                <p className="text-xs text-muted-foreground mt-2">
+                  Press Enter to send · Shift+Enter for new line
+                </p>
               </div>
-            )}
-          </ScrollArea>
-
-          {/* Input Area */}
-          <div className="border-t p-4">
-            <div className="flex gap-2">
-              <Input
-                placeholder="Ask me anything about your finances..."
-                value={message}
-                onChange={(e) => setMessage(e.target.value)}
-                onKeyPress={handleKeyPress}
-                disabled={sendMutation.isPending}
-                data-testid="input-advisor-message"
-                className="flex-1"
-              />
-              <Button
-                onClick={handleSend}
-                disabled={sendMutation.isPending || !message.trim()}
-                data-testid="button-send-message"
-              >
-                <Send className="h-4 w-4" />
-              </Button>
-            </div>
-            <p className="text-xs text-muted-foreground mt-2">
-              Press Enter to send, Shift+Enter for new line
-            </p>
-          </div>
+            </>
+          )}
         </CardContent>
       </Card>
     </div>

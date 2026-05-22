@@ -1,81 +1,93 @@
-// API Routes for FinHealth Financial Dashboard
+// API Routes for FinHealth UK Financial Dashboard
 import type { Express } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
-import { setupAuth, isAuthenticated } from "./replitAuth";
+import { setupAuth, isAuthenticated } from "./auth";
 import { getFinancialAdvice } from "./openai";
-import { getUncachableStripeClient, getStripePublishableKey } from "./stripeClient";
-import { 
+import { getUncachableStripeClient } from "./stripeClient";
+import {
   insertIncomeSourceSchema,
   insertExpenseSchema,
   insertBudgetSchema,
   insertGoalSchema,
   insertDebtSchema,
-  insertLinkedAccountSchema,
+  insertAssetSchema,
   insertBillSchema,
+  insertIsaAccountSchema,
+  insertPensionAccountSchema,
+  ISA_ANNUAL_ALLOWANCE,
+  LISA_ANNUAL_ALLOWANCE,
+  LISA_BONUS_RATE,
 } from "@shared/schema";
+import {
+  generateAuthUrl,
+  exchangeCodeForTokens,
+  refreshAccessToken,
+  fetchAccounts,
+  fetchTransactions,
+  revokeToken,
+  mapTruelayerCategory,
+} from "./truelayer";
 
 export async function registerRoutes(app: Express): Promise<Server> {
-  // Auth middleware setup
   await setupAuth(app);
+
+  // ============================================================================
+  // MIDDLEWARE
+  // ============================================================================
+
+  function requiresPlus(req: any, res: any, next: any) {
+    const status = req.user?.subscriptionStatus;
+    if (status === "active" || status === "trialing") return next();
+    return res.status(403).json({ message: "This feature requires a FinHealth UK Plus subscription.", code: "UPGRADE_REQUIRED" });
+  }
 
   // ============================================================================
   // AUTH ROUTES
   // ============================================================================
-  
-  app.get('/api/auth/user', isAuthenticated, async (req: any, res) => {
-    try {
-      const userId = req.user.claims.sub;
-      const user = await storage.getUser(userId);
-      res.json(user);
-    } catch (error) {
-      console.error("Error fetching user:", error);
-      res.status(500).json({ message: "Failed to fetch user" });
-    }
+
+  app.get('/api/auth/user', isAuthenticated, (req: any, res) => {
+    const { password: _, ...safeUser } = req.user;
+    res.json(safeUser);
   });
 
   // ============================================================================
   // INCOME ROUTES
   // ============================================================================
-  
+
   app.get('/api/income', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
-      const incomeSources = await storage.getIncomeSources(userId);
+      const incomeSources = await storage.getIncomeSources(req.user.id);
       res.json(incomeSources);
-    } catch (error) {
-      console.error("Error fetching income sources:", error);
+    } catch {
       res.status(500).json({ message: "Failed to fetch income sources" });
     }
   });
 
   app.post('/api/income', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
-      const validatedData = insertIncomeSourceSchema.parse({
-        ...req.body,
-        userId,
-      });
+      const validatedData = insertIncomeSourceSchema.parse({ ...req.body, userId: req.user.id });
       const created = await storage.createIncomeSource(validatedData);
       res.json(created);
-    } catch (error) {
-      console.error("Error creating income source:", error);
-      if (error instanceof Error && error.name === "ZodError") {
-        res.status(400).json({ message: "Validation failed", errors: error });
-      } else {
-        res.status(400).json({ message: "Invalid data" });
-      }
+    } catch {
+      res.status(400).json({ message: "Invalid data" });
+    }
+  });
+
+  app.patch('/api/income/:id', isAuthenticated, async (req: any, res) => {
+    try {
+      const updated = await storage.updateIncomeSource(req.params.id, req.user.id, req.body);
+      res.json(updated);
+    } catch {
+      res.status(500).json({ message: "Failed to update income source" });
     }
   });
 
   app.delete('/api/income/:id', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
-      const { id } = req.params;
-      await storage.deleteIncomeSource(id, userId);
+      await storage.deleteIncomeSource(req.params.id, req.user.id);
       res.json({ message: "Income source deleted" });
-    } catch (error) {
-      console.error("Error deleting income source:", error);
+    } catch {
       res.status(500).json({ message: "Failed to delete income source" });
     }
   });
@@ -83,100 +95,71 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // ============================================================================
   // EXPENSE ROUTES
   // ============================================================================
-  
+
   app.get('/api/expenses', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
-      const expenses = await storage.getExpenses(userId);
-      res.json(expenses);
-    } catch (error) {
-      console.error("Error fetching expenses:", error);
+      res.json(await storage.getExpenses(req.user.id));
+    } catch {
       res.status(500).json({ message: "Failed to fetch expenses" });
     }
   });
 
   app.post('/api/expenses', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
-      // Convert date string to Date object before validation
-      const requestData = {
+      const userId = req.user.id;
+      const validatedData = insertExpenseSchema.parse({
         ...req.body,
         userId,
         date: req.body.date ? new Date(req.body.date) : undefined,
-      };
-      const validatedData = insertExpenseSchema.parse(requestData);
+      });
       const created = await storage.createExpense(validatedData);
-      
-      // Check if this expense exceeds any budget
-      const budgets = await storage.getBudgets(userId);
-      const categoryBudget = budgets.find(b => b.category === created.category);
-      
+
+      const budgetList = await storage.getBudgets(userId);
+      const categoryBudget = budgetList.find(b => b.category === created.category);
       if (categoryBudget) {
-        // Calculate current month spending for this category
-        const expenses = await storage.getExpenses(userId);
+        const allExpenses = await storage.getExpenses(userId);
         const now = new Date();
-        const currentMonthStart = new Date(now.getFullYear(), now.getMonth(), 1);
-        const currentMonthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0);
-        
-        const categoryExpenses = expenses.filter(expense => {
-          const expenseDate = new Date(expense.date);
-          return expense.category === created.category &&
-                 expenseDate >= currentMonthStart &&
-                 expenseDate <= currentMonthEnd;
+        const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+        const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0);
+        const categoryExpenses = allExpenses.filter(e => {
+          const d = new Date(e.date);
+          return e.category === created.category && d >= monthStart && d <= monthEnd;
         });
-        
-        const totalSpent = categoryExpenses.reduce((sum, e) => sum + Number(e.amount), 0);
-        const budgetLimit = Number(categoryBudget.monthlyLimit);
-        const warningThreshold = budgetLimit * (Number(categoryBudget.alertThreshold) / 100);
-        
-        // Check for existing notifications for this budget
-        const existingNotifications = await storage.getNotifications(userId);
-        const hasExceededNotification = existingNotifications.some(
-          n => n.relatedEntityId === categoryBudget.id && n.type === "budget_exceeded" && !n.isRead
-        );
-        const hasWarningNotification = existingNotifications.some(
-          n => n.relatedEntityId === categoryBudget.id && n.type === "budget_warning" && !n.isRead
-        );
-        
-        // Create notification only if one doesn't already exist
-        if (totalSpent >= budgetLimit && !hasExceededNotification) {
+        const totalSpent = categoryExpenses.reduce((s, e) => s + Number(e.amount), 0);
+        const limit = Number(categoryBudget.monthlyLimit);
+        const threshold = limit * (Number(categoryBudget.alertThreshold) / 100);
+        const existing = await storage.getNotifications(userId);
+        const hasExceeded = existing.some(n => n.relatedEntityId === categoryBudget.id && n.type === "budget_exceeded" && !n.isRead);
+        const hasWarning = existing.some(n => n.relatedEntityId === categoryBudget.id && n.type === "budget_warning" && !n.isRead);
+        if (totalSpent >= limit && !hasExceeded) {
           await storage.createNotification({
             userId,
             type: "budget_exceeded",
-            message: `Budget exceeded for ${created.category}! Spent $${totalSpent.toFixed(2)} of $${budgetLimit.toFixed(2)} this month.`,
+            message: `Budget exceeded for ${created.category}! Spent £${totalSpent.toFixed(2)} of £${limit.toFixed(2)} this month.`,
             isRead: false,
             relatedEntityId: categoryBudget.id,
           });
-        } else if (totalSpent >= warningThreshold && !hasWarningNotification && !hasExceededNotification) {
+        } else if (totalSpent >= threshold && !hasWarning && !hasExceeded) {
           await storage.createNotification({
             userId,
             type: "budget_warning",
-            message: `Warning: You've spent $${totalSpent.toFixed(2)} of $${budgetLimit.toFixed(2)} on ${created.category} this month.`,
+            message: `Warning: You've spent £${totalSpent.toFixed(2)} of £${limit.toFixed(2)} on ${created.category} this month.`,
             isRead: false,
             relatedEntityId: categoryBudget.id,
           });
         }
       }
-      
       res.json(created);
-    } catch (error) {
-      console.error("Error creating expense:", error);
-      if (error instanceof Error && error.name === "ZodError") {
-        res.status(400).json({ message: "Validation failed", errors: error });
-      } else {
-        res.status(400).json({ message: "Invalid data" });
-      }
+    } catch {
+      res.status(400).json({ message: "Invalid data" });
     }
   });
 
   app.delete('/api/expenses/:id', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
-      const { id } = req.params;
-      await storage.deleteExpense(id, userId);
+      await storage.deleteExpense(req.params.id, req.user.id);
       res.json({ message: "Expense deleted" });
-    } catch (error) {
-      console.error("Error deleting expense:", error);
+    } catch {
       res.status(500).json({ message: "Failed to delete expense" });
     }
   });
@@ -184,66 +167,44 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // ============================================================================
   // BUDGET ROUTES
   // ============================================================================
-  
+
   app.get('/api/budgets', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
-      const budgets = await storage.getBudgets(userId);
-      const expenses = await storage.getExpenses(userId);
-      
-      // Calculate current month spending for each budget category
+      const userId = req.user.id;
+      const budgetList = await storage.getBudgets(userId);
+      const allExpenses = await storage.getExpenses(userId);
       const now = new Date();
-      const currentMonthStart = new Date(now.getFullYear(), now.getMonth(), 1);
-      const currentMonthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0);
-      
-      const budgetsWithSpending = budgets.map(budget => {
-        const categoryExpenses = expenses.filter(expense => {
-          const expenseDate = new Date(expense.date);
-          return expense.category === budget.category &&
-                 expenseDate >= currentMonthStart &&
-                 expenseDate <= currentMonthEnd;
-        });
-        
-        const spent = categoryExpenses.reduce((sum, expense) => sum + Number(expense.amount), 0);
-        const percentageUsed = (spent / Number(budget.monthlyLimit)) * 100;
-        
-        return {
-          ...budget,
-          spent,
-          percentageUsed,
-        };
+      const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+      const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0);
+      const budgetsWithSpending = budgetList.map(budget => {
+        const spent = allExpenses
+          .filter(e => {
+            const d = new Date(e.date);
+            return e.category === budget.category && d >= monthStart && d <= monthEnd;
+          })
+          .reduce((s, e) => s + Number(e.amount), 0);
+        return { ...budget, spent, percentageUsed: (spent / Number(budget.monthlyLimit)) * 100 };
       });
-      
       res.json(budgetsWithSpending);
-    } catch (error) {
-      console.error("Error fetching budgets:", error);
+    } catch {
       res.status(500).json({ message: "Failed to fetch budgets" });
     }
   });
 
   app.post('/api/budgets', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
-      const validatedData = insertBudgetSchema.parse({
-        ...req.body,
-        userId,
-      });
-      const created = await storage.createBudget(validatedData);
-      res.json(created);
-    } catch (error) {
-      console.error("Error creating budget:", error);
+      const validatedData = insertBudgetSchema.parse({ ...req.body, userId: req.user.id });
+      res.json(await storage.createBudget(validatedData));
+    } catch {
       res.status(400).json({ message: "Invalid data" });
     }
   });
 
   app.delete('/api/budgets/:id', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
-      const { id } = req.params;
-      await storage.deleteBudget(id, userId);
+      await storage.deleteBudget(req.params.id, req.user.id);
       res.json({ message: "Budget deleted" });
-    } catch (error) {
-      console.error("Error deleting budget:", error);
+    } catch {
       res.status(500).json({ message: "Failed to delete budget" });
     }
   });
@@ -251,59 +212,39 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // ============================================================================
   // GOAL ROUTES
   // ============================================================================
-  
+
   app.get('/api/goals', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
-      const goals = await storage.getGoals(userId);
-      res.json(goals);
-    } catch (error) {
-      console.error("Error fetching goals:", error);
+      res.json(await storage.getGoals(req.user.id));
+    } catch {
       res.status(500).json({ message: "Failed to fetch goals" });
     }
   });
 
   app.post('/api/goals', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
-      const validatedData = insertGoalSchema.parse({
-        ...req.body,
-        userId,
-      });
-      const created = await storage.createGoal(validatedData);
-      res.json(created);
-    } catch (error) {
-      console.error("Error creating goal:", error);
+      const validatedData = insertGoalSchema.parse({ ...req.body, userId: req.user.id });
+      res.json(await storage.createGoal(validatedData));
+    } catch {
       res.status(400).json({ message: "Invalid data" });
     }
   });
 
   app.post('/api/goals/:id/contribute', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
-      const { id } = req.params;
       const { amount } = req.body;
-      
-      if (typeof amount !== 'number' || amount <= 0) {
-        return res.status(400).json({ message: "Invalid contribution amount" });
-      }
-      
-      const updated = await storage.updateGoalProgress(id, userId, amount);
-      res.json(updated);
-    } catch (error) {
-      console.error("Error updating goal:", error);
+      if (typeof amount !== 'number' || amount <= 0) return res.status(400).json({ message: "Invalid contribution amount" });
+      res.json(await storage.updateGoalProgress(req.params.id, req.user.id, amount));
+    } catch {
       res.status(500).json({ message: "Failed to update goal" });
     }
   });
 
   app.delete('/api/goals/:id', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
-      const { id } = req.params;
-      await storage.deleteGoal(id, userId);
+      await storage.deleteGoal(req.params.id, req.user.id);
       res.json({ message: "Goal deleted" });
-    } catch (error) {
-      console.error("Error deleting goal:", error);
+    } catch {
       res.status(500).json({ message: "Failed to delete goal" });
     }
   });
@@ -311,41 +252,37 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // ============================================================================
   // DEBT ROUTES
   // ============================================================================
-  
+
   app.get('/api/debts', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
-      const debts = await storage.getDebts(userId);
-      res.json(debts);
-    } catch (error) {
-      console.error("Error fetching debts:", error);
+      res.json(await storage.getDebts(req.user.id));
+    } catch {
       res.status(500).json({ message: "Failed to fetch debts" });
     }
   });
 
   app.post('/api/debts', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
-      const validatedData = insertDebtSchema.parse({
-        ...req.body,
-        userId,
-      });
-      const created = await storage.createDebt(validatedData);
-      res.json(created);
-    } catch (error) {
-      console.error("Error creating debt:", error);
+      const validatedData = insertDebtSchema.parse({ ...req.body, userId: req.user.id });
+      res.json(await storage.createDebt(validatedData));
+    } catch {
       res.status(400).json({ message: "Invalid data" });
+    }
+  });
+
+  app.patch('/api/debts/:id', isAuthenticated, async (req: any, res) => {
+    try {
+      res.json(await storage.updateDebt(req.params.id, req.user.id, req.body));
+    } catch {
+      res.status(500).json({ message: "Failed to update debt" });
     }
   });
 
   app.delete('/api/debts/:id', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
-      const { id } = req.params;
-      await storage.deleteDebt(id, userId);
+      await storage.deleteDebt(req.params.id, req.user.id);
       res.json({ message: "Debt deleted" });
-    } catch (error) {
-      console.error("Error deleting debt:", error);
+    } catch {
       res.status(500).json({ message: "Failed to delete debt" });
     }
   });
@@ -353,73 +290,68 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // ============================================================================
   // AI ADVISOR ROUTES
   // ============================================================================
-  
+
   app.get('/api/advisor', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
-      const conversations = await storage.getAiConversations(userId);
-      res.json(conversations);
-    } catch (error) {
-      console.error("Error fetching conversations:", error);
+      res.json(await storage.getAiConversations(req.user.id));
+    } catch {
       res.status(500).json({ message: "Failed to fetch conversations" });
     }
   });
 
-  app.post('/api/advisor', isAuthenticated, async (req: any, res) => {
+  app.post('/api/advisor', isAuthenticated, requiresPlus, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
+      const userId = req.user.id;
       const { message } = req.body;
-      
-      if (!message || typeof message !== 'string') {
-        return res.status(400).json({ message: "Invalid message" });
-      }
-      
-      // Get user's financial data for context
-      const [incomeSources, expenses, goals, debts] = await Promise.all([
+      if (!message || typeof message !== 'string') return res.status(400).json({ message: "Invalid message" });
+
+      const [incomeSources, allExpenses, goalsList, debtsList, assetsList, isaList, pensionList, user] = await Promise.all([
         storage.getIncomeSources(userId),
         storage.getExpenses(userId),
         storage.getGoals(userId),
         storage.getDebts(userId),
+        storage.getAssets(userId),
+        storage.getIsaAccounts(userId),
+        storage.getPensionAccounts(userId),
+        storage.getUser(userId),
       ]);
-      
-      // Calculate financial metrics
-      const totalIncome = incomeSources.reduce((sum, source) => {
-        if (!source.isActive) return sum;
-        const amount = Number(source.amount);
-        if (source.frequency === 'monthly') return sum + amount;
-        if (source.frequency === 'yearly') return sum + amount / 12;
-        return sum;
+
+      const totalIncome = incomeSources.reduce((s, src) => {
+        if (!src.isActive) return s;
+        const amt = Number(src.amount);
+        if (src.frequency === 'monthly') return s + amt;
+        if (src.frequency === 'yearly') return s + amt / 12;
+        return s;
       }, 0);
-      
+
       const now = new Date();
-      const currentMonthStart = new Date(now.getFullYear(), now.getMonth(), 1);
-      const totalExpenses = expenses
-        .filter(e => new Date(e.date) >= currentMonthStart)
-        .reduce((sum, expense) => sum + Number(expense.amount), 0);
-      
-      const totalDebt = debts.reduce((sum, debt) => sum + Number(debt.currentBalance), 0);
-      const activeGoals = goals.filter(g => !g.isCompleted).length;
-      const netWorth = totalIncome - totalExpenses - totalDebt;
-      
-      // Get AI advice
+      const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+      const totalExpenses = allExpenses
+        .filter(e => new Date(e.date) >= monthStart)
+        .reduce((s, e) => s + Number(e.amount), 0);
+
+      const totalAssets = assetsList.reduce((s, a) => s + Number(a.value), 0);
+      const totalDebt = debtsList.reduce((s, d) => s + Number(d.currentBalance), 0);
+      const netWorth = totalAssets - totalDebt;
+      const activeGoals = goalsList.filter(g => !g.isCompleted).length;
+
+      const totalIsaContributions = isaList.reduce((s, i) => s + Number(i.taxYearContributions), 0);
+      const totalPensionValue = pensionList.reduce((s, p) => s + Number(p.currentValue), 0);
+
       const response = await getFinancialAdvice(message, {
         totalIncome,
         totalExpenses,
         netWorth,
         activeGoals,
         totalDebt,
+        totalIsaContributions,
+        totalPensionValue,
+        isSelfEmployed: user?.isSelfEmployed ?? false,
       });
-      
-      // Save conversation
-      const conversation = await storage.createAiConversation({
-        userId,
-        message,
-        response,
-      });
-      
+
+      const conversation = await storage.createAiConversation({ userId, message, response });
       res.json(conversation);
-    } catch (error) {
-      console.error("Error getting financial advice:", error);
+    } catch {
       res.status(500).json({ message: "Failed to get financial advice" });
     }
   });
@@ -427,573 +359,496 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // ============================================================================
   // DASHBOARD & ANALYTICS ROUTES
   // ============================================================================
-  
+
   app.get('/api/dashboard', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
-      
-      const [incomeSources, expenses, goals, debts, assets] = await Promise.all([
+      const userId = req.user.id;
+      const [incomeSources, allExpenses, goalsList, debtsList, assetsList] = await Promise.all([
         storage.getIncomeSources(userId),
         storage.getExpenses(userId),
         storage.getGoals(userId),
         storage.getDebts(userId),
         storage.getAssets(userId),
       ]);
-      
-      // Calculate total monthly income
-      const totalIncome = incomeSources.reduce((sum, source) => {
-        if (!source.isActive) return sum;
-        const amount = Number(source.amount);
-        if (source.frequency === 'monthly') return sum + amount;
-        if (source.frequency === 'yearly') return sum + amount / 12;
-        return sum;
+
+      const totalIncome = incomeSources.reduce((s, src) => {
+        if (!src.isActive) return s;
+        const amt = Number(src.amount);
+        if (src.frequency === 'monthly') return s + amt;
+        if (src.frequency === 'yearly') return s + amt / 12;
+        return s;
       }, 0);
-      
-      // Calculate current month expenses
+
       const now = new Date();
-      const currentMonthStart = new Date(now.getFullYear(), now.getMonth(), 1);
-      const currentMonthExpenses = expenses.filter(e => new Date(e.date) >= currentMonthStart);
-      const totalExpenses = currentMonthExpenses.reduce((sum, expense) => sum + Number(expense.amount), 0);
-      
-      // Calculate net worth (total assets - total liabilities)
-      const totalAssets = assets.reduce((sum, asset) => sum + Number(asset.value), 0);
-      const totalDebt = debts.reduce((sum, debt) => sum + Number(debt.currentBalance), 0);
+      const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+      const currentMonthExpenses = allExpenses.filter(e => new Date(e.date) >= monthStart);
+      const totalExpenses = currentMonthExpenses.reduce((s, e) => s + Number(e.amount), 0);
+
+      const totalAssets = assetsList.reduce((s, a) => s + Number(a.value), 0);
+      const totalDebt = debtsList.reduce((s, d) => s + Number(d.currentBalance), 0);
       const netWorth = totalAssets - totalDebt;
-      
-      // Active goals count
-      const activeGoalsCount = goals.filter(g => !g.isCompleted).length;
-      
-      // Expense breakdown by category
-      const monthlyExpensesByCategory = currentMonthExpenses.reduce((acc, expense) => {
-        const existing = acc.find(item => item.category === expense.category);
-        if (existing) {
-          existing.amount += Number(expense.amount);
-        } else {
-          acc.push({ category: expense.category, amount: Number(expense.amount) });
-        }
+      const activeGoalsCount = goalsList.filter(g => !g.isCompleted).length;
+
+      const monthlyExpensesByCategory = currentMonthExpenses.reduce((acc, e) => {
+        const existing = acc.find(item => item.category === e.category);
+        if (existing) existing.amount += Number(e.amount);
+        else acc.push({ category: e.category, amount: Number(e.amount) });
         return acc;
       }, [] as { category: string; amount: number }[]);
-      
-      // Recent transactions
-      const recentTransactions = [
-        ...expenses.slice(0, 5).map(e => ({
-          id: e.id,
-          description: e.description,
-          amount: Number(e.amount),
-          date: e.date,
-          type: 'expense' as const,
-        })),
-      ].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()).slice(0, 10);
-      
-      // Net worth history - get snapshots from database
+
+      const recentTransactions = allExpenses
+        .slice(0, 5)
+        .map(e => ({ id: e.id, description: e.description, amount: Number(e.amount), date: e.date, type: 'expense' as const }))
+        .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
+        .slice(0, 10);
+
       const snapshots = await storage.getNetWorthSnapshots(userId);
-      const netWorthHistory = snapshots.map(snapshot => ({
-        month: new Date(snapshot.month + '-01').toLocaleDateString('en-US', { month: 'short' }),
-        netWorth: Number(snapshot.netWorth),
+      const netWorthHistory = snapshots.map(s => ({
+        month: new Date(s.month + '-01').toLocaleDateString('en-GB', { month: 'short' }),
+        netWorth: Number(s.netWorth),
       }));
-      
-      // If no snapshots exist, create one for current month
+
       if (snapshots.length === 0 && (totalAssets > 0 || totalDebt > 0)) {
         const month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
         await storage.createNetWorthSnapshot({
-          userId,
-          month,
+          userId, month,
           netWorth: netWorth.toString(),
           totalAssets: totalAssets.toString(),
           totalLiabilities: totalDebt.toString(),
         });
-        netWorthHistory.push({
-          month: now.toLocaleDateString('en-US', { month: 'short' }),
-          netWorth: netWorth,
-        });
+        netWorthHistory.push({ month: now.toLocaleDateString('en-GB', { month: 'short' }), netWorth });
       }
-      
-      res.json({
-        totalIncome,
-        totalExpenses,
-        netWorth,
-        activeGoalsCount,
-        monthlyExpensesByCategory,
-        recentTransactions,
-        netWorthHistory,
-      });
-    } catch (error) {
-      console.error("Error fetching dashboard data:", error);
+
+      res.json({ totalIncome, totalExpenses, netWorth, activeGoalsCount, monthlyExpensesByCategory, recentTransactions, netWorthHistory });
+    } catch {
       res.status(500).json({ message: "Failed to fetch dashboard data" });
     }
   });
 
-  // ========================================================================
-  // ASSET ROUTES
-  // ========================================================================
-  
-  app.get('/api/assets', isAuthenticated, async (req: any, res) => {
+  app.get('/api/dashboard/insights', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
-      const assets = await storage.getAssets(userId);
-      res.json(assets);
-    } catch (error) {
-      console.error("Error fetching assets:", error);
-      res.status(500).json({ message: "Failed to fetch assets" });
+      const userId = req.user.id;
+      const [allExpenses, debtsList, assetsList, billList, isaAccounts, pensionList] = await Promise.all([
+        storage.getExpenses(userId),
+        storage.getDebts(userId),
+        storage.getAssets(userId),
+        storage.getBills(userId),
+        storage.getIsaAccounts(userId),
+        storage.getPensionAccounts(userId),
+      ]);
+
+      const insights: {
+        id: string;
+        type: string;
+        title: string;
+        description: string;
+        severity: 'info' | 'warning';
+        actionUrl?: string;
+        actionLabel?: string;
+      }[] = [];
+
+      const now = new Date();
+      const month = now.getMonth();
+      const year = now.getFullYear();
+
+      // Tax year end: 5 April (month index 3, day 5)
+      const taxYearEnd = (month < 3 || (month === 3 && now.getDate() <= 5))
+        ? new Date(year, 3, 5)
+        : new Date(year + 1, 3, 5);
+      const daysUntilTYE = Math.ceil((taxYearEnd.getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
+
+      const shortYear = String(taxYearEnd.getFullYear()).slice(-2);
+      const taxYearStr = `${taxYearEnd.getFullYear() - 1}/${shortYear}`;
+      const currentYearIsas = isaAccounts.filter(a => a.taxYear === taxYearStr);
+      const totalIsaContributions = currentYearIsas.reduce((s, a) => s + Number(a.taxYearContributions), 0);
+      const remainingIsaAllowance = ISA_ANNUAL_ALLOWANCE - totalIsaContributions;
+
+      if (remainingIsaAllowance > 0 && daysUntilTYE <= 60) {
+        insights.push({
+          id: 'isa-deadline',
+          type: 'isa',
+          title: `ISA allowance: £${remainingIsaAllowance.toLocaleString('en-GB')} remaining`,
+          description: `Your ISA tax year ends in ${daysUntilTYE} days. You have £${remainingIsaAllowance.toLocaleString('en-GB')} of your £20,000 annual allowance unused — it cannot be carried forward.`,
+          severity: daysUntilTYE <= 30 ? 'warning' : 'info',
+          actionUrl: '/isa-tracker',
+          actionLabel: 'View ISA Tracker',
+        });
+      }
+
+      if (pensionList.length === 0) {
+        insights.push({
+          id: 'no-pension',
+          type: 'pension',
+          title: 'No pension tracked',
+          description: "You haven't added any pension accounts yet. Tracking your workplace pension, SIPP, or defined benefit scheme is one of the most impactful steps towards retirement planning.",
+          severity: 'info',
+          actionUrl: '/pension-tracker',
+          actionLabel: 'Add Pension',
+        });
+      }
+
+      const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+      const monthlyExpenses = allExpenses
+        .filter(e => new Date(e.date) >= monthStart)
+        .reduce((s, e) => s + Number(e.amount), 0);
+      const totalAssets = assetsList.reduce((s, a) => s + Number(a.value), 0);
+
+      if (monthlyExpenses > 0 && totalAssets < monthlyExpenses * 3) {
+        const monthsCovered = totalAssets > 0 ? (totalAssets / monthlyExpenses).toFixed(1) : '0';
+        insights.push({
+          id: 'emergency-fund',
+          type: 'savings',
+          title: 'Emergency fund below 3 months',
+          description: `Your tracked assets cover approximately ${monthsCovered} months of expenses. Financial guidance recommends keeping 3–6 months of expenses accessible for emergencies.`,
+          severity: 'warning',
+          actionUrl: '/goals',
+          actionLabel: 'Set a Savings Goal',
+        });
+      }
+
+      const nearExpiry = billList.filter(b => {
+        if (!b.contractEndDate) return false;
+        const daysUntil = Math.ceil((new Date(b.contractEndDate).getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
+        return daysUntil > 0 && daysUntil <= 90;
+      }).sort((a, b) => new Date(a.contractEndDate!).getTime() - new Date(b.contractEndDate!).getTime());
+
+      if (nearExpiry.length > 0) {
+        const bill = nearExpiry[0];
+        const daysUntil = Math.ceil((new Date(bill.contractEndDate!).getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
+        const others = nearExpiry.length > 1 ? ` (and ${nearExpiry.length - 1} other${nearExpiry.length > 2 ? 's' : ''})` : '';
+        insights.push({
+          id: 'contract-expiry',
+          type: 'bills',
+          title: `${bill.name} contract expires in ${daysUntil} days`,
+          description: `Your ${bill.name}${others} contract ends soon. Comparing energy and broadband deals at renewal can save hundreds of pounds per year.`,
+          severity: 'info',
+          actionUrl: '/bills',
+          actionLabel: 'View Bills',
+        });
+      }
+
+      const highInterestDebts = debtsList.filter(d => d.interestRate && Number(d.interestRate) > 10);
+      if (highInterestDebts.length > 0) {
+        const totalHI = highInterestDebts.reduce((s, d) => s + Number(d.currentBalance), 0);
+        insights.push({
+          id: 'high-interest-debt',
+          type: 'debt',
+          title: 'High-interest debt detected',
+          description: `You have £${totalHI.toLocaleString('en-GB')} in debt with interest rates above 10%. Prioritising repayment of high-rate debt before building savings typically reduces total interest paid.`,
+          severity: 'warning',
+          actionUrl: '/debts',
+          actionLabel: 'View Debts',
+        });
+      }
+
+      res.json({ insights });
+    } catch {
+      res.status(500).json({ message: "Failed to fetch insights" });
     }
+  });
+
+  // ============================================================================
+  // ASSET ROUTES
+  // ============================================================================
+
+  app.get('/api/assets', isAuthenticated, async (req: any, res) => {
+    try { res.json(await storage.getAssets(req.user.id)); }
+    catch { res.status(500).json({ message: "Failed to fetch assets" }); }
   });
 
   app.post('/api/assets', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
-      const { name, category, value, description } = req.body;
-      
-      const asset = await storage.createAsset({
-        userId,
-        name,
-        category,
-        value,
-        description,
-      });
-      
-      res.status(201).json(asset);
-    } catch (error) {
-      console.error("Error creating asset:", error);
+      const validatedData = insertAssetSchema.parse({ ...req.body, userId: req.user.id });
+      res.status(201).json(await storage.createAsset(validatedData));
+    } catch {
       res.status(500).json({ message: "Failed to create asset" });
     }
   });
 
   app.patch('/api/assets/:id', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
-      const { id } = req.params;
-      const { value } = req.body;
-      
-      const updated = await storage.updateAsset(id, userId, Number(value));
-      res.json(updated);
-    } catch (error) {
-      console.error("Error updating asset:", error);
+      res.json(await storage.updateAsset(req.params.id, req.user.id, Number(req.body.value)));
+    } catch {
       res.status(500).json({ message: "Failed to update asset" });
     }
   });
 
   app.delete('/api/assets/:id', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
-      const { id } = req.params;
-      
-      await storage.deleteAsset(id, userId);
+      await storage.deleteAsset(req.params.id, req.user.id);
       res.status(204).send();
-    } catch (error) {
-      console.error("Error deleting asset:", error);
+    } catch {
       res.status(500).json({ message: "Failed to delete asset" });
     }
   });
 
-  // ========================================================================
-  // NET WORTH SNAPSHOT ROUTES
-  // ========================================================================
-  
+  // ============================================================================
+  // NET WORTH SNAPSHOTS
+  // ============================================================================
+
   app.get('/api/snapshots', isAuthenticated, async (req: any, res) => {
-    try {
-      const userId = req.user.claims.sub;
-      const snapshots = await storage.getNetWorthSnapshots(userId);
-      res.json(snapshots);
-    } catch (error) {
-      console.error("Error fetching snapshots:", error);
-      res.status(500).json({ message: "Failed to fetch snapshots" });
-    }
+    try { res.json(await storage.getNetWorthSnapshots(req.user.id)); }
+    catch { res.status(500).json({ message: "Failed to fetch snapshots" }); }
   });
 
   app.post('/api/snapshots/generate', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
-      
-      // Get current month in YYYY-MM format
+      const userId = req.user.id;
       const now = new Date();
       const month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-      
-      // Calculate current net worth
-      const [assets, debts] = await Promise.all([
-        storage.getAssets(userId),
-        storage.getDebts(userId),
-      ]);
-      
-      const totalAssets = assets.reduce((sum, asset) => sum + Number(asset.value), 0);
-      const totalLiabilities = debts.reduce((sum, debt) => sum + Number(debt.currentBalance), 0);
+      const [assetsList, debtsList] = await Promise.all([storage.getAssets(userId), storage.getDebts(userId)]);
+      const totalAssets = assetsList.reduce((s, a) => s + Number(a.value), 0);
+      const totalLiabilities = debtsList.reduce((s, d) => s + Number(d.currentBalance), 0);
       const netWorth = totalAssets - totalLiabilities;
-      
-      // Create or update snapshot for this month
-      const snapshot = await storage.createNetWorthSnapshot({
-        userId,
-        month,
-        netWorth: netWorth.toString(),
-        totalAssets: totalAssets.toString(),
-        totalLiabilities: totalLiabilities.toString(),
-      });
-      
-      res.json(snapshot);
-    } catch (error) {
-      console.error("Error generating snapshot:", error);
+      res.json(await storage.createNetWorthSnapshot({ userId, month, netWorth: netWorth.toString(), totalAssets: totalAssets.toString(), totalLiabilities: totalLiabilities.toString() }));
+    } catch {
       res.status(500).json({ message: "Failed to generate snapshot" });
     }
   });
 
-  // ========================================================================
+  // ============================================================================
   // NOTIFICATION ROUTES
-  // ========================================================================
-  
+  // ============================================================================
+
   app.get('/api/notifications', isAuthenticated, async (req: any, res) => {
-    try {
-      const userId = req.user.claims.sub;
-      const notifications = await storage.getNotifications(userId);
-      res.json(notifications);
-    } catch (error) {
-      console.error("Error fetching notifications:", error);
-      res.status(500).json({ message: "Failed to fetch notifications" });
-    }
+    try { res.json(await storage.getNotifications(req.user.id)); }
+    catch { res.status(500).json({ message: "Failed to fetch notifications" }); }
   });
 
   app.get('/api/notifications/unread', isAuthenticated, async (req: any, res) => {
-    try {
-      const userId = req.user.claims.sub;
-      const notifications = await storage.getUnreadNotifications(userId);
-      res.json(notifications);
-    } catch (error) {
-      console.error("Error fetching unread notifications:", error);
-      res.status(500).json({ message: "Failed to fetch unread notifications" });
-    }
+    try { res.json(await storage.getUnreadNotifications(req.user.id)); }
+    catch { res.status(500).json({ message: "Failed to fetch unread notifications" }); }
   });
 
   app.patch('/api/notifications/:id/read', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
-      const { id } = req.params;
-      await storage.markNotificationAsRead(id, userId);
+      await storage.markNotificationAsRead(req.params.id, req.user.id);
       res.json({ message: "Notification marked as read" });
-    } catch (error) {
-      console.error("Error marking notification as read:", error);
+    } catch {
       res.status(500).json({ message: "Failed to mark notification as read" });
     }
   });
 
   app.patch('/api/notifications/read-all', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
-      await storage.markAllNotificationsAsRead(userId);
+      await storage.markAllNotificationsAsRead(req.user.id);
       res.json({ message: "All notifications marked as read" });
-    } catch (error) {
-      console.error("Error marking all notifications as read:", error);
+    } catch {
       res.status(500).json({ message: "Failed to mark all notifications as read" });
     }
   });
 
   app.get('/api/reports', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
-      
-      const [incomeSources, expenses] = await Promise.all([
-        storage.getIncomeSources(userId),
-        storage.getExpenses(userId),
-      ]);
-      
-      // Calculate monthly income
-      const monthlyIncome = incomeSources.reduce((sum, source) => {
-        if (!source.isActive) return sum;
-        const amount = Number(source.amount);
-        if (source.frequency === 'monthly') return sum + amount;
-        if (source.frequency === 'yearly') return sum + amount / 12;
-        return sum;
+      const userId = req.user.id;
+      const [incomeSources, allExpenses] = await Promise.all([storage.getIncomeSources(userId), storage.getExpenses(userId)]);
+      const monthlyIncome = incomeSources.reduce((s, src) => {
+        if (!src.isActive) return s;
+        const amt = Number(src.amount);
+        if (src.frequency === 'monthly') return s + amt;
+        if (src.frequency === 'yearly') return s + amt / 12;
+        return s;
       }, 0);
-      
-      // Generate last 6 months of reports
       const now = new Date();
       const reports = [];
-      
       for (let i = 5; i >= 0; i--) {
         const monthDate = new Date(now.getFullYear(), now.getMonth() - i, 1);
         const monthStart = new Date(monthDate.getFullYear(), monthDate.getMonth(), 1);
         const monthEnd = new Date(monthDate.getFullYear(), monthDate.getMonth() + 1, 0);
-        
-        const monthExpenses = expenses.filter(e => {
-          const expenseDate = new Date(e.date);
-          return expenseDate >= monthStart && expenseDate <= monthEnd;
-        });
-        
-        const totalExpenses = monthExpenses.reduce((sum, expense) => sum + Number(expense.amount), 0);
+        const monthExpenses = allExpenses.filter(e => { const d = new Date(e.date); return d >= monthStart && d <= monthEnd; });
+        const totalExpenses = monthExpenses.reduce((s, e) => s + Number(e.amount), 0);
         const savings = monthlyIncome - totalExpenses;
-        const netChange = savings;
-        
-        reports.push({
-          month: monthDate.toLocaleDateString('en-US', { month: 'short', year: 'numeric' }),
-          income: monthlyIncome,
-          expenses: totalExpenses,
-          savings,
-          netChange,
-        });
+        reports.push({ month: monthDate.toLocaleDateString('en-GB', { month: 'short', year: 'numeric' }), income: monthlyIncome, expenses: totalExpenses, savings, netChange: savings });
       }
-      
       res.json(reports);
-    } catch (error) {
-      console.error("Error fetching reports:", error);
+    } catch {
       res.status(500).json({ message: "Failed to fetch reports" });
     }
   });
 
   // ============================================================================
-  // BANK ACCOUNT LINKING ROUTES (Stripe Financial Connections)
+  // TRUELAYER OPEN BANKING ROUTES
   // ============================================================================
 
-  // Get Stripe publishable key for frontend
-  app.get('/api/stripe/publishable-key', isAuthenticated, async (req: any, res) => {
+  app.get('/api/truelayer/auth-url', isAuthenticated, requiresPlus, async (req: any, res) => {
     try {
-      const publishableKey = await getStripePublishableKey();
-      res.json({ publishableKey });
+      const { url, codeVerifier } = generateAuthUrl();
+      req.session.truelayerCodeVerifier = codeVerifier;
+      res.json({ url });
     } catch (error) {
-      console.error("Error fetching Stripe publishable key:", error);
-      res.status(500).json({ message: "Failed to fetch Stripe configuration" });
+      console.error("Error generating TrueLayer auth URL:", error);
+      res.status(500).json({ message: "Failed to generate bank connection URL" });
     }
   });
 
-  // Create Financial Connections session
-  app.post('/api/bank-accounts/create-session', isAuthenticated, async (req: any, res) => {
-    try {
-      const userId = req.user.claims.sub;
-      const stripe = await getUncachableStripeClient();
-      
-      // Create a Financial Connections session
-      const session = await stripe.financialConnections.sessions.create({
-        account_holder: {
-          type: 'customer',
-          customer: undefined, // Will create customer if needed
-        },
-        permissions: ['balances', 'transactions'],
-        filters: {
-          countries: ['US'],
-        },
-      });
+  app.get('/api/truelayer/callback', async (req: any, res) => {
+    const { code, error } = req.query;
 
-      res.json({ 
-        clientSecret: session.client_secret,
-        sessionId: session.id 
-      });
-    } catch (error) {
-      console.error("Error creating Financial Connections session:", error);
-      res.status(500).json({ message: "Failed to create bank connection session" });
+    if (error) {
+      console.error("TrueLayer auth error:", error);
+      return res.redirect('/?bank_error=auth_failed');
     }
-  });
 
-  // Exchange session for linked accounts
-  app.post('/api/bank-accounts/link', isAuthenticated, async (req: any, res) => {
+    if (!code || !req.session?.truelayerCodeVerifier) {
+      return res.redirect('/?bank_error=missing_code');
+    }
+
     try {
-      const userId = req.user.claims.sub;
-      const { sessionId, accountIds } = req.body;
-
-      if (!accountIds || !Array.isArray(accountIds) || accountIds.length === 0) {
-        return res.status(400).json({ message: "No accounts selected" });
+      if (!req.session?.passport?.user) {
+        return res.redirect('/?bank_error=not_authenticated');
       }
+      const userId = req.session.passport.user;
+      const codeVerifier = req.session.truelayerCodeVerifier;
+      delete req.session.truelayerCodeVerifier;
 
-      const stripe = await getUncachableStripeClient();
-      const linkedAccounts = [];
+      const tokens = await exchangeCodeForTokens(code as string, codeVerifier);
+      const connectionId = await storage.createTruelayerConnection({
+        userId,
+        encryptedAccessToken: tokens.encryptedAccessToken,
+        encryptedRefreshToken: tokens.encryptedRefreshToken,
+        tokenExpiry: tokens.tokenExpiry,
+        providerName: tokens.providerName,
+        providerLogoUrl: tokens.providerLogoUrl,
+      });
 
-      for (const accountId of accountIds) {
-        // Get account details from Stripe
-        const account = await stripe.financialConnections.accounts.retrieve(accountId);
-        
-        // Store in our database
-        const balance = account.balance as any;
-        const linkedAccount = await storage.createLinkedAccount({
+      const accounts = await fetchAccounts(tokens.accessToken);
+      for (const account of accounts) {
+        await storage.createLinkedAccount({
           userId,
-          provider: "stripe",
-          providerAccountId: account.id,
-          institutionName: account.institution_name || "Unknown Bank",
-          accountName: account.display_name || account.last4 || "Account",
-          accountType: account.subcategory || account.category || "checking",
-          accountSubtype: account.subcategory || null,
-          mask: account.last4 || null,
-          currentBalance: balance?.current ? (Number(balance.current) / 100).toString() : null,
-          availableBalance: balance?.cash?.available ? (Number(balance.cash.available) / 100).toString() : null,
+          connectionId,
+          provider: "truelayer",
+          providerAccountId: account.account_id,
+          institutionName: account.provider?.display_name || "Unknown Bank",
+          accountName: account.display_name || account.account_number?.number || "Account",
+          accountType: account.account_type || "current",
+          accountSubtype: account.account_subtype || null,
+          mask: account.account_number?.number?.slice(-4) || null,
+          sortCode: account.account_number?.sort_code || null,
+          currentBalance: account.balance?.current?.toString() || "0",
+          availableBalance: account.balance?.available?.toString() || null,
           isActive: true,
           lastSyncedAt: new Date(),
         });
-
-        linkedAccounts.push(linkedAccount);
       }
 
-      res.json({ linkedAccounts });
+      res.redirect('/bank-accounts?connected=true');
     } catch (error) {
-      console.error("Error linking bank accounts:", error);
-      res.status(500).json({ message: "Failed to link bank accounts" });
+      console.error("TrueLayer callback error:", error);
+      res.redirect('/bank-accounts?bank_error=sync_failed');
     }
   });
 
-  // Get linked accounts
   app.get('/api/bank-accounts', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
-      const accounts = await storage.getLinkedAccounts(userId);
-      res.json(accounts);
-    } catch (error) {
-      console.error("Error fetching linked accounts:", error);
+      res.json(await storage.getLinkedAccounts(req.user.id));
+    } catch {
       res.status(500).json({ message: "Failed to fetch linked accounts" });
     }
   });
 
-  // Sync account balances
-  app.post('/api/bank-accounts/:id/sync', isAuthenticated, async (req: any, res) => {
+  app.post('/api/truelayer/sync', isAuthenticated, requiresPlus, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
-      const { id } = req.params;
+      const userId = req.user.id;
+      const accounts = await storage.getLinkedAccounts(userId);
+      let totalSynced = 0;
 
-      const account = await storage.getLinkedAccountById(id, userId);
-      if (!account) {
-        return res.status(404).json({ message: "Account not found" });
+      for (const account of accounts) {
+        if (!account.isActive || !account.connectionId) continue;
+        const connection = await storage.getTruelayerConnection(account.connectionId, userId);
+        if (!connection) continue;
+
+        let accessToken = connection.encryptedAccessToken;
+        if (new Date(connection.tokenExpiry) <= new Date()) {
+          try {
+            const refreshed = await refreshAccessToken(connection.encryptedRefreshToken);
+            await storage.updateTruelayerTokens(connection.id, userId, refreshed);
+            accessToken = refreshed.encryptedAccessToken;
+          } catch {
+            continue;
+          }
+        }
+
+        const since = account.lastSyncedAt ? account.lastSyncedAt.toISOString().split('T')[0] : undefined;
+        const transactions = await fetchTransactions(accessToken, account.providerAccountId, since);
+
+        for (const txn of transactions) {
+          const existing = await storage.getBankTransactionByProviderId(txn.transaction_id);
+          if (existing) continue;
+          await storage.createBankTransaction({
+            userId,
+            linkedAccountId: account.id,
+            providerTransactionId: txn.transaction_id,
+            amount: txn.amount.toString(),
+            date: new Date(txn.timestamp),
+            description: txn.description,
+            merchantName: txn.merchant_name || null,
+            category: mapTruelayerCategory(txn.transaction_classification),
+            status: txn.running_balance ? "posted" : "pending",
+            transactionType: txn.transaction_type === "DEBIT" ? "debit" : "credit",
+            isoCurrencyCode: txn.currency || "GBP",
+            pending: txn.running_balance == null,
+            importedToExpenses: false,
+          });
+          totalSynced++;
+        }
+
+        await storage.updateLinkedAccountSyncTime(account.id, userId);
       }
 
-      const stripe = await getUncachableStripeClient();
-      
-      // Refresh balances from Stripe
-      const stripeAccount = await stripe.financialConnections.accounts.retrieve(account.providerAccountId);
-      const balance = stripeAccount.balance as any;
-      
-      await storage.updateLinkedAccountBalance(
-        id,
-        userId,
-        balance?.current ? Number(balance.current) / 100 : 0,
-        balance?.cash?.available ? Number(balance.cash.available) / 100 : 0
-      );
-
-      const updatedAccount = await storage.getLinkedAccountById(id, userId);
-      res.json(updatedAccount);
+      res.json({ message: `Synced ${totalSynced} new transactions` });
     } catch (error) {
-      console.error("Error syncing account:", error);
-      res.status(500).json({ message: "Failed to sync account" });
-    }
-  });
-
-  // Get transactions for a linked account
-  app.get('/api/bank-accounts/:id/transactions', isAuthenticated, async (req: any, res) => {
-    try {
-      const userId = req.user.claims.sub;
-      const { id } = req.params;
-
-      const account = await storage.getLinkedAccountById(id, userId);
-      if (!account) {
-        return res.status(404).json({ message: "Account not found" });
-      }
-
-      const transactions = await storage.getBankTransactions(userId, id);
-      res.json(transactions);
-    } catch (error) {
-      console.error("Error fetching transactions:", error);
-      res.status(500).json({ message: "Failed to fetch transactions" });
-    }
-  });
-
-  // Sync transactions from Stripe
-  app.post('/api/bank-accounts/:id/sync-transactions', isAuthenticated, async (req: any, res) => {
-    try {
-      const userId = req.user.claims.sub;
-      const { id } = req.params;
-
-      const account = await storage.getLinkedAccountById(id, userId);
-      if (!account) {
-        return res.status(404).json({ message: "Account not found" });
-      }
-
-      const stripe = await getUncachableStripeClient();
-      
-      // Fetch transactions from Stripe Financial Connections
-      const transactions = await stripe.financialConnections.transactions.list({
-        account: account.providerAccountId,
-        limit: 100,
-      });
-
-      const syncedTransactions = [];
-      for (const txn of transactions.data) {
-        // Check if we already have this transaction
-        const existing = await storage.getBankTransactionByProviderId(txn.id);
-        if (existing) continue;
-
-        const txnData = txn as any;
-        const bankTransaction = await storage.createBankTransaction({
-          userId,
-          linkedAccountId: id,
-          providerTransactionId: txn.id,
-          amount: (txn.amount / 100).toString(),
-          date: new Date(txn.transacted_at * 1000),
-          description: txn.description,
-          merchantName: null,
-          category: txnData.category || null,
-          status: txn.status,
-          transactionType: txn.amount < 0 ? 'debit' : 'credit',
-          isoCurrencyCode: txn.currency?.toUpperCase() || 'USD',
-          importedToExpenses: false,
-        });
-
-        syncedTransactions.push(bankTransaction);
-      }
-
-      await storage.updateLinkedAccountSyncTime(id, userId);
-
-      res.json({ 
-        message: `Synced ${syncedTransactions.length} new transactions`,
-        transactions: syncedTransactions 
-      });
-    } catch (error) {
-      console.error("Error syncing transactions:", error);
+      console.error("Sync error:", error);
       res.status(500).json({ message: "Failed to sync transactions" });
     }
   });
 
-  // Import transaction as expense
+  app.get('/api/bank-accounts/:id/transactions', isAuthenticated, async (req: any, res) => {
+    try {
+      const account = await storage.getLinkedAccountById(req.params.id, req.user.id);
+      if (!account) return res.status(404).json({ message: "Account not found" });
+      res.json(await storage.getBankTransactions(req.user.id, req.params.id));
+    } catch {
+      res.status(500).json({ message: "Failed to fetch transactions" });
+    }
+  });
+
   app.post('/api/bank-transactions/:id/import', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
-      const { id } = req.params;
+      const userId = req.user.id;
       const { category } = req.body;
-
       const transactions = await storage.getBankTransactions(userId);
-      const transaction = transactions.find(t => t.id === id);
-      
-      if (!transaction) {
-        return res.status(404).json({ message: "Transaction not found" });
-      }
-
-      if (transaction.importedToExpenses) {
-        return res.status(400).json({ message: "Transaction already imported" });
-      }
-
-      // Create expense from transaction
+      const transaction = transactions.find(t => t.id === req.params.id);
+      if (!transaction) return res.status(404).json({ message: "Transaction not found" });
+      if (transaction.importedToExpenses) return res.status(400).json({ message: "Transaction already imported" });
       const expense = await storage.createExpense({
-        userId,
-        category: category || "Other",
-        description: transaction.description,
+        userId, category: category || "Other", description: transaction.description,
         amount: Math.abs(Number(transaction.amount)).toString(),
-        date: new Date(transaction.date),
-        isRecurring: false,
+        date: new Date(transaction.date), isRecurring: false,
       });
-
-      // Mark transaction as imported
-      await storage.markTransactionAsImported(id, userId, expense.id);
-
+      await storage.markTransactionAsImported(req.params.id, userId, expense.id);
       res.json({ expense });
-    } catch (error) {
-      console.error("Error importing transaction:", error);
+    } catch {
       res.status(500).json({ message: "Failed to import transaction" });
     }
   });
 
-  // Deactivate linked account
   app.delete('/api/bank-accounts/:id', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
-      const { id } = req.params;
+      const userId = req.user.id;
+      const account = await storage.getLinkedAccountById(req.params.id, userId);
+      if (!account) return res.status(404).json({ message: "Account not found" });
 
-      const account = await storage.getLinkedAccountById(id, userId);
-      if (!account) {
-        return res.status(404).json({ message: "Account not found" });
+      if (account.connectionId) {
+        const connection = await storage.getTruelayerConnection(account.connectionId, userId);
+        if (connection) {
+          try { await revokeToken(connection.encryptedAccessToken); } catch {}
+          await storage.deleteTruelayerConnection(account.connectionId, userId);
+        }
       }
 
-      await storage.deactivateLinkedAccount(id, userId);
+      await storage.deactivateLinkedAccount(req.params.id, userId);
       res.json({ message: "Account disconnected" });
-    } catch (error) {
-      console.error("Error disconnecting account:", error);
+    } catch {
       res.status(500).json({ message: "Failed to disconnect account" });
     }
   });
@@ -1002,184 +857,360 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // BILL PAYMENT REMINDER ROUTES
   // ============================================================================
 
-  // Get all bills for user
   app.get('/api/bills', isAuthenticated, async (req: any, res) => {
-    try {
-      const userId = req.user.claims.sub;
-      const bills = await storage.getBills(userId);
-      res.json(bills);
-    } catch (error) {
-      console.error("Error fetching bills:", error);
-      res.status(500).json({ message: "Failed to fetch bills" });
-    }
+    try { res.json(await storage.getBills(req.user.id)); }
+    catch { res.status(500).json({ message: "Failed to fetch bills" }); }
   });
 
-  // Get upcoming bills (next X days)
   app.get('/api/bills/upcoming', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
       const daysAhead = parseInt(req.query.days as string) || 7;
-      const bills = await storage.getUpcomingBills(userId, daysAhead);
-      res.json(bills);
-    } catch (error) {
-      console.error("Error fetching upcoming bills:", error);
+      res.json(await storage.getUpcomingBills(req.user.id, daysAhead));
+    } catch {
       res.status(500).json({ message: "Failed to fetch upcoming bills" });
     }
   });
 
-  // Create a new bill
   app.post('/api/bills', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
-      const requestData = {
-        ...req.body,
-        userId,
+      const validatedData = insertBillSchema.parse({
+        ...req.body, userId: req.user.id,
         dueDate: req.body.dueDate ? new Date(req.body.dueDate) : undefined,
         lastPaidDate: req.body.lastPaidDate ? new Date(req.body.lastPaidDate) : undefined,
-      };
-      const validatedData = insertBillSchema.parse(requestData);
-      const created = await storage.createBill(validatedData);
-      res.json(created);
-    } catch (error) {
-      console.error("Error creating bill:", error);
-      if (error instanceof Error && error.name === "ZodError") {
-        res.status(400).json({ message: "Validation failed", errors: error });
-      } else {
-        res.status(400).json({ message: "Invalid data" });
-      }
+        contractEndDate: req.body.contractEndDate ? new Date(req.body.contractEndDate) : undefined,
+      });
+      res.json(await storage.createBill(validatedData));
+    } catch {
+      res.status(400).json({ message: "Invalid data" });
     }
   });
 
-  // Update a bill
   app.patch('/api/bills/:id', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
-      const { id } = req.params;
-      
-      const bill = await storage.getBillById(id, userId);
-      if (!bill) {
-        return res.status(404).json({ message: "Bill not found" });
-      }
-
+      const bill = await storage.getBillById(req.params.id, req.user.id);
+      if (!bill) return res.status(404).json({ message: "Bill not found" });
       const updateData = {
         ...req.body,
         dueDate: req.body.dueDate ? new Date(req.body.dueDate) : undefined,
         lastPaidDate: req.body.lastPaidDate ? new Date(req.body.lastPaidDate) : undefined,
+        contractEndDate: req.body.contractEndDate ? new Date(req.body.contractEndDate) : undefined,
       };
-      
-      const updated = await storage.updateBill(id, userId, updateData);
-      res.json(updated);
-    } catch (error) {
-      console.error("Error updating bill:", error);
+      res.json(await storage.updateBill(req.params.id, req.user.id, updateData));
+    } catch {
       res.status(500).json({ message: "Failed to update bill" });
     }
   });
 
-  // Mark a bill as paid
   app.post('/api/bills/:id/pay', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
-      const { id } = req.params;
-      
-      const bill = await storage.getBillById(id, userId);
-      if (!bill) {
-        return res.status(404).json({ message: "Bill not found" });
-      }
-
-      const updated = await storage.markBillAsPaid(id, userId);
-      res.json(updated);
-    } catch (error) {
-      console.error("Error marking bill as paid:", error);
+      const bill = await storage.getBillById(req.params.id, req.user.id);
+      if (!bill) return res.status(404).json({ message: "Bill not found" });
+      res.json(await storage.markBillAsPaid(req.params.id, req.user.id));
+    } catch {
       res.status(500).json({ message: "Failed to mark bill as paid" });
     }
   });
 
-  // Delete a bill
   app.delete('/api/bills/:id', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
-      const { id } = req.params;
-      
-      const bill = await storage.getBillById(id, userId);
-      if (!bill) {
-        return res.status(404).json({ message: "Bill not found" });
-      }
-
-      await storage.deleteBill(id, userId);
+      const bill = await storage.getBillById(req.params.id, req.user.id);
+      if (!bill) return res.status(404).json({ message: "Bill not found" });
+      await storage.deleteBill(req.params.id, req.user.id);
       res.json({ message: "Bill deleted" });
-    } catch (error) {
-      console.error("Error deleting bill:", error);
+    } catch {
       res.status(500).json({ message: "Failed to delete bill" });
     }
   });
 
-  // Check for upcoming bill reminders and create notifications
   app.post('/api/bills/check-reminders', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
+      const userId = req.user.id;
       const today = new Date();
       today.setHours(0, 0, 0, 0);
-      
-      // Get all active bills
-      const bills = await storage.getBills(userId);
-      const notifications = [];
+      const [billList, existingNotifications] = await Promise.all([storage.getBills(userId), storage.getUnreadNotifications(userId)]);
+      const created = [];
 
-      for (const bill of bills) {
+      for (const bill of billList) {
         const dueDate = new Date(bill.dueDate);
         dueDate.setHours(0, 0, 0, 0);
-        
         const daysUntilDue = Math.ceil((dueDate.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
-
-        // Skip bills that have already been paid this cycle (auto-pay handled separately)
         if (bill.isAutoPay) continue;
+        let type: string | null = null;
+        if (daysUntilDue < 0) type = "bill_overdue";
+        else if (daysUntilDue === 0) type = "bill_due_today";
+        else if (daysUntilDue <= 7) type = "bill_due_soon";
+        if (!type) continue;
+        if (existingNotifications.some(n => n.relatedEntityId === bill.id && n.type === type)) continue;
+        let message = "";
+        if (daysUntilDue < 0) message = `${bill.name} bill of £${Number(bill.amount).toFixed(2)} was due ${Math.abs(daysUntilDue)} day(s) ago!`;
+        else if (daysUntilDue === 0) message = `${bill.name} bill of £${Number(bill.amount).toFixed(2)} is due today!`;
+        else message = `${bill.name} bill of £${Number(bill.amount).toFixed(2)} is due in ${daysUntilDue} day(s).`;
+        const notification = await storage.createNotification({ userId, type, message, isRead: false, relatedEntityId: bill.id });
+        created.push(notification);
 
-        if (daysUntilDue < 0) {
-          // Bill is overdue
-          const notification = await storage.createNotification({
-            userId,
-            type: "bill_overdue",
-            message: `${bill.name} bill of $${Number(bill.amount).toFixed(2)} was due ${Math.abs(daysUntilDue)} day(s) ago!`,
-            isRead: false,
-            relatedEntityId: bill.id,
-          });
-          notifications.push(notification);
-        } else if (daysUntilDue === 0) {
-          // Bill is due today
-          const notification = await storage.createNotification({
-            userId,
-            type: "bill_due_today",
-            message: `${bill.name} bill of $${Number(bill.amount).toFixed(2)} is due today!`,
-            isRead: false,
-            relatedEntityId: bill.id,
-          });
-          notifications.push(notification);
-        } else if (daysUntilDue <= 3) {
-          // Bill is due within 3 days
-          const notification = await storage.createNotification({
-            userId,
-            type: "bill_due_soon",
-            message: `${bill.name} bill of $${Number(bill.amount).toFixed(2)} is due in ${daysUntilDue} day(s).`,
-            isRead: false,
-            relatedEntityId: bill.id,
-          });
-          notifications.push(notification);
-        } else if (daysUntilDue <= 7) {
-          // Bill is due within 7 days
-          const notification = await storage.createNotification({
-            userId,
-            type: "bill_due_soon",
-            message: `${bill.name} bill of $${Number(bill.amount).toFixed(2)} is due in ${daysUntilDue} days.`,
-            isRead: false,
-            relatedEntityId: bill.id,
-          });
-          notifications.push(notification);
+        // Contract expiry check (60 days warning)
+        if (bill.contractEndDate) {
+          const contractEnd = new Date(bill.contractEndDate);
+          contractEnd.setHours(0, 0, 0, 0);
+          const daysToExpiry = Math.ceil((contractEnd.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
+          if (daysToExpiry > 0 && daysToExpiry <= 60) {
+            const hasContractAlert = existingNotifications.some(n => n.relatedEntityId === bill.id && n.type === "contract_expiry");
+            if (!hasContractAlert) {
+              await storage.createNotification({
+                userId, type: "contract_expiry",
+                message: `Your ${bill.name} contract expires in ${daysToExpiry} days — check if you can get a better deal.`,
+                isRead: false, relatedEntityId: bill.id,
+              });
+            }
+          }
         }
       }
 
-      res.json({ notifications, count: notifications.length });
-    } catch (error) {
-      console.error("Error checking bill reminders:", error);
+      res.json({ notifications: created, count: created.length });
+    } catch {
       res.status(500).json({ message: "Failed to check bill reminders" });
+    }
+  });
+
+  // ============================================================================
+  // HMRC SELF-ASSESSMENT REMINDER ROUTE
+  // ============================================================================
+
+  app.post('/api/hmrc/check-reminders', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.id;
+      const user = await storage.getUser(userId);
+      if (!user?.isSelfEmployed) return res.json({ notifications: [], count: 0 });
+
+      const today = new Date();
+      const year = today.getFullYear();
+      const existingNotifications = await storage.getUnreadNotifications(userId);
+      const created = [];
+
+      const hmrcDates = [
+        { date: new Date(year, 6, 31), label: "HMRC Payment on Account", detail: "Second payment on account is due" },
+        { date: new Date(year, 9, 31), label: "HMRC Paper Return", detail: "Paper self-assessment return deadline" },
+        { date: year, label: "HMRC Online Return & Payment", detail: "Online self-assessment return and tax payment deadline", month: 0, day: 31, nextYear: true },
+      ];
+
+      const deadlines = [
+        { month: 6, day: 31, label: "HMRC Payment on Account", detail: "Second payment on account is due" },
+        { month: 9, day: 31, label: "HMRC Paper Return", detail: "Paper self-assessment return deadline" },
+        { month: 0, day: 31, label: "HMRC Online Return & Payment", detail: "Online return & tax payment — due 31 January", nextYear: true },
+      ];
+
+      for (const deadline of deadlines) {
+        const deadlineYear = deadline.nextYear ? year + 1 : year;
+        const deadlineDate = new Date(deadlineYear, deadline.month, deadline.day);
+        deadlineDate.setHours(23, 59, 59, 0);
+        const daysAway = Math.ceil((deadlineDate.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
+        if (daysAway > 0 && daysAway <= 30) {
+          const key = `hmrc_${deadline.label}_${deadlineYear}`;
+          const alreadyNotified = existingNotifications.some(n => n.type === "hmrc_deadline" && n.message.includes(deadline.label));
+          if (!alreadyNotified) {
+            const notification = await storage.createNotification({
+              userId, type: "hmrc_deadline",
+              message: `${deadline.label} is due in ${daysAway} days — ${deadline.detail}.`,
+              isRead: false, relatedEntityId: key,
+            });
+            created.push(notification);
+          }
+        }
+      }
+
+      res.json({ notifications: created, count: created.length });
+    } catch {
+      res.status(500).json({ message: "Failed to check HMRC reminders" });
+    }
+  });
+
+  // ============================================================================
+  // ISA TRACKER ROUTES
+  // ============================================================================
+
+  app.get('/api/isa', isAuthenticated, async (req: any, res) => {
+    try {
+      const accounts = await storage.getIsaAccounts(req.user.id);
+      const totalContributions = accounts.reduce((s, a) => s + Number(a.taxYearContributions), 0);
+      const remainingAllowance = Math.max(0, ISA_ANNUAL_ALLOWANCE - totalContributions);
+      const lisaAccounts = accounts.filter(a => a.isaType === "Lifetime ISA (LISA)");
+      const lisaContributions = lisaAccounts.reduce((s, a) => s + Number(a.taxYearContributions), 0);
+      const lisaBonus = Math.min(lisaContributions, LISA_ANNUAL_ALLOWANCE) * LISA_BONUS_RATE;
+      res.json({ accounts, totalContributions, remainingAllowance, lisaBonus, annualAllowance: ISA_ANNUAL_ALLOWANCE });
+    } catch {
+      res.status(500).json({ message: "Failed to fetch ISA accounts" });
+    }
+  });
+
+  app.post('/api/isa', isAuthenticated, async (req: any, res) => {
+    try {
+      const validatedData = insertIsaAccountSchema.parse({ ...req.body, userId: req.user.id });
+      res.json(await storage.createIsaAccount(validatedData));
+    } catch {
+      res.status(400).json({ message: "Invalid data" });
+    }
+  });
+
+  app.patch('/api/isa/:id', isAuthenticated, async (req: any, res) => {
+    try {
+      res.json(await storage.updateIsaAccount(req.params.id, req.user.id, req.body));
+    } catch {
+      res.status(500).json({ message: "Failed to update ISA account" });
+    }
+  });
+
+  app.delete('/api/isa/:id', isAuthenticated, async (req: any, res) => {
+    try {
+      await storage.deleteIsaAccount(req.params.id, req.user.id);
+      res.json({ message: "ISA account deleted" });
+    } catch {
+      res.status(500).json({ message: "Failed to delete ISA account" });
+    }
+  });
+
+  // ============================================================================
+  // PENSION TRACKER ROUTES
+  // ============================================================================
+
+  app.get('/api/pensions', isAuthenticated, async (req: any, res) => {
+    try {
+      const accounts = await storage.getPensionAccounts(req.user.id);
+      const totalValue = accounts.reduce((s, p) => s + Number(p.currentValue), 0);
+      res.json({ accounts, totalValue });
+    } catch {
+      res.status(500).json({ message: "Failed to fetch pension accounts" });
+    }
+  });
+
+  app.post('/api/pensions', isAuthenticated, async (req: any, res) => {
+    try {
+      const validatedData = insertPensionAccountSchema.parse({ ...req.body, userId: req.user.id });
+      res.json(await storage.createPensionAccount(validatedData));
+    } catch {
+      res.status(400).json({ message: "Invalid data" });
+    }
+  });
+
+  app.patch('/api/pensions/:id', isAuthenticated, async (req: any, res) => {
+    try {
+      res.json(await storage.updatePensionAccount(req.params.id, req.user.id, req.body));
+    } catch {
+      res.status(500).json({ message: "Failed to update pension account" });
+    }
+  });
+
+  app.delete('/api/pensions/:id', isAuthenticated, async (req: any, res) => {
+    try {
+      await storage.deletePensionAccount(req.params.id, req.user.id);
+      res.json({ message: "Pension account deleted" });
+    } catch {
+      res.status(500).json({ message: "Failed to delete pension account" });
+    }
+  });
+
+  // ============================================================================
+  // UK TAX SUMMARY ROUTE
+  // ============================================================================
+
+  app.get('/api/tax-summary', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.id;
+      const user = await storage.getUser(userId);
+      const grossIncome = Number(user?.grossIncome || 0);
+      const isScottish = user?.isScottish ?? false;
+      const isSelfEmployed = user?.isSelfEmployed ?? false;
+
+      const personalAllowance = 12570;
+      let incomeTax = 0;
+
+      if (grossIncome > personalAllowance) {
+        const taxableIncome = Math.min(grossIncome, 125140) - personalAllowance;
+        if (isScottish) {
+          // Scottish bands 2025/26
+          const starter = Math.min(taxableIncome, 2162); // 19%
+          const basic = Math.min(Math.max(taxableIncome - 2162, 0), 10956); // 20%
+          const intermediate = Math.min(Math.max(taxableIncome - 13118, 0), 18800); // 21%
+          const higher = Math.min(Math.max(taxableIncome - 31918, 0), 81482); // 42%
+          const advanced = Math.min(Math.max(taxableIncome - 113400, 0), 11560); // 45%
+          const top = Math.max(taxableIncome - 124960, 0); // 48%
+          incomeTax = starter * 0.19 + basic * 0.20 + intermediate * 0.21 + higher * 0.42 + advanced * 0.45 + top * 0.48;
+        } else {
+          const basic = Math.min(taxableIncome, 37700); // 20%
+          const higher = Math.min(Math.max(taxableIncome - 37700, 0), 75140); // 40%
+          const additional = Math.max(taxableIncome - 112840, 0); // 45%
+          incomeTax = basic * 0.20 + higher * 0.40 + additional * 0.45;
+        }
+      }
+
+      let nationalInsurance = 0;
+      if (isSelfEmployed) {
+        // Class 4 NI 2025/26
+        const niLower = 12570;
+        const niUpper = 50270;
+        if (grossIncome > niLower) {
+          const niBasic = Math.min(grossIncome, niUpper) - niLower;
+          const niHigher = Math.max(grossIncome - niUpper, 0);
+          nationalInsurance = niBasic * 0.09 + niHigher * 0.02;
+        }
+      } else {
+        // Class 1 employee NI
+        const niLower = 12570;
+        const niUpper = 50270;
+        if (grossIncome > niLower) {
+          const niBasic = Math.min(grossIncome, niUpper) - niLower;
+          const niHigher = Math.max(grossIncome - niUpper, 0);
+          nationalInsurance = niBasic * 0.08 + niHigher * 0.02;
+        }
+      }
+
+      const totalDeductions = incomeTax + nationalInsurance;
+      const estimatedTakeHome = grossIncome - totalDeductions;
+      const effectiveRate = grossIncome > 0 ? (totalDeductions / grossIncome) * 100 : 0;
+
+      res.json({
+        grossIncome, incomeTax, nationalInsurance, totalDeductions,
+        estimatedTakeHome, effectiveRate, isScottish, isSelfEmployed, personalAllowance,
+      });
+    } catch {
+      res.status(500).json({ message: "Failed to calculate tax summary" });
+    }
+  });
+
+  app.patch('/api/user/tax-profile', isAuthenticated, async (req: any, res) => {
+    try {
+      const { grossIncome, isScottish, isSelfEmployed } = req.body;
+      const updated = await storage.updateUserTaxProfile(req.user.id, { grossIncome, isScottish, isSelfEmployed });
+      const { password: _, ...safeUser } = updated;
+      res.json(safeUser);
+    } catch {
+      res.status(500).json({ message: "Failed to update tax profile" });
+    }
+  });
+
+  // ============================================================================
+  // DATA EXPORT (GDPR)
+  // ============================================================================
+
+  app.get('/api/export', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.id;
+      const [user, incomeSources, allExpenses, goalsList, debtsList, assetsList, billList, isaList, pensionList] = await Promise.all([
+        storage.getUser(userId),
+        storage.getIncomeSources(userId),
+        storage.getExpenses(userId),
+        storage.getGoals(userId),
+        storage.getDebts(userId),
+        storage.getAssets(userId),
+        storage.getBills(userId),
+        storage.getIsaAccounts(userId),
+        storage.getPensionAccounts(userId),
+      ]);
+      const { password: _, ...safeUser } = user as any;
+      res.setHeader('Content-Type', 'application/json');
+      res.setHeader('Content-Disposition', 'attachment; filename="finhealth-uk-export.json"');
+      res.json({ exportedAt: new Date().toISOString(), user: safeUser, incomeSources, expenses: allExpenses, goals: goalsList, debts: debtsList, assets: assetsList, bills: billList, isaAccounts: isaList, pensionAccounts: pensionList });
+    } catch {
+      res.status(500).json({ message: "Failed to export data" });
     }
   });
 
@@ -1189,17 +1220,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.get('/api/subscription', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
-      const user = await storage.getUser(userId);
-
-      if (!user?.stripeSubscriptionId) {
-        return res.json({ subscription: null });
-      }
-
-      const subscription = await storage.getStripeSubscription(user.stripeSubscriptionId);
-      res.json({ subscription });
-    } catch (error) {
-      console.error("Error fetching subscription:", error);
+      const user = await storage.getUser(req.user.id);
+      if (!user?.stripeSubscriptionId) return res.json({ subscription: null });
+      res.json({ subscription: await storage.getStripeSubscription(user.stripeSubscriptionId) });
+    } catch {
       res.status(500).json({ message: "Failed to fetch subscription" });
     }
   });
@@ -1207,123 +1231,69 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.get('/api/products-with-prices', isAuthenticated, async (req: any, res) => {
     try {
       const rows = await storage.getStripeProductsWithPrices();
-
       const productsMap = new Map();
       for (const row of rows) {
         if (!productsMap.has(row.product_id)) {
-          productsMap.set(row.product_id, {
-            id: row.product_id,
-            name: row.product_name,
-            description: row.product_description,
-            active: row.product_active,
-            metadata: row.product_metadata,
-            prices: [],
-          });
+          productsMap.set(row.product_id, { id: row.product_id, name: row.product_name, description: row.product_description, active: row.product_active, metadata: row.product_metadata, prices: [] });
         }
         if (row.price_id) {
-          productsMap.get(row.product_id).prices.push({
-            id: row.price_id,
-            unit_amount: row.unit_amount,
-            currency: row.currency,
-            recurring: row.recurring,
-            active: row.price_active,
-            metadata: row.price_metadata,
-          });
+          productsMap.get(row.product_id).prices.push({ id: row.price_id, unit_amount: row.unit_amount, currency: row.currency, recurring: row.recurring, active: row.price_active, metadata: row.price_metadata });
         }
       }
-
       res.json({ data: Array.from(productsMap.values()) });
-    } catch (error) {
-      console.error("Error fetching products:", error);
+    } catch {
       res.status(500).json({ message: "Failed to fetch products" });
     }
   });
 
   app.post('/api/checkout', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
+      const userId = req.user.id;
       const user = await storage.getUser(userId);
       const { priceId } = req.body;
-
-      if (!priceId) {
-        return res.status(400).json({ message: "Price ID is required" });
-      }
-
+      if (!priceId) return res.status(400).json({ message: "Price ID is required" });
       const { stripeService } = await import('./stripeService');
-
       let customerId = user?.stripeCustomerId;
       if (!customerId) {
         const customer = await stripeService.createCustomer(user?.email || '', userId);
         await storage.updateUserStripeCustomerId(userId, customer.id);
         customerId = customer.id;
       }
-
       const baseUrl = `${req.protocol}://${req.get('host')}`;
-      const session = await stripeService.createCheckoutSession(
-        customerId,
-        priceId,
-        `${baseUrl}/subscription?success=true`,
-        `${baseUrl}/subscription?canceled=true`
-      );
-
+      const session = await stripeService.createCheckoutSession(customerId, priceId, `${baseUrl}/subscription?success=true`, `${baseUrl}/subscription?canceled=true`);
       res.json({ url: session.url });
-    } catch (error) {
-      console.error("Error creating checkout session:", error);
+    } catch {
       res.status(500).json({ message: "Failed to create checkout session" });
     }
   });
 
   app.post('/api/checkout/verify', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
-      const user = await storage.getUser(userId);
-
-      if (!user?.stripeCustomerId) {
-        return res.json({ subscription: null });
-      }
-
+      const user = await storage.getUser(req.user.id);
+      if (!user?.stripeCustomerId) return res.json({ subscription: null });
       const stripe = await getUncachableStripeClient();
-      const subscriptions = await stripe.subscriptions.list({
-        customer: user.stripeCustomerId,
-        limit: 1,
-      });
-
-      const validSubscriptions = subscriptions.data.filter(
-        (s) => s.status === 'active' || s.status === 'trialing'
-      );
-
-      if (validSubscriptions.length > 0) {
-        const subscription = validSubscriptions[0];
-        await storage.updateUserStripeSubscriptionId(userId, subscription.id);
-        return res.json({ subscription });
+      const subscriptions = await stripe.subscriptions.list({ customer: user.stripeCustomerId, limit: 1 });
+      const valid = subscriptions.data.filter(s => s.status === 'active' || s.status === 'trialing');
+      if (valid.length > 0) {
+        await storage.updateUserSubscriptionStatus(req.user.id, valid[0].status, valid[0].id);
+        return res.json({ subscription: valid[0] });
       }
-
+      await storage.updateUserSubscriptionStatus(req.user.id, "free", null);
       res.json({ subscription: null });
-    } catch (error) {
-      console.error("Error verifying checkout:", error);
+    } catch {
       res.status(500).json({ message: "Failed to verify checkout" });
     }
   });
 
   app.post('/api/billing-portal', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
-      const user = await storage.getUser(userId);
-
-      if (!user?.stripeCustomerId) {
-        return res.status(400).json({ message: "No billing account found" });
-      }
-
+      const user = await storage.getUser(req.user.id);
+      if (!user?.stripeCustomerId) return res.status(400).json({ message: "No billing account found" });
       const { stripeService } = await import('./stripeService');
       const baseUrl = `${req.protocol}://${req.get('host')}`;
-      const session = await stripeService.createCustomerPortalSession(
-        user.stripeCustomerId,
-        `${baseUrl}/subscription`
-      );
-
+      const session = await stripeService.createCustomerPortalSession(user.stripeCustomerId, `${baseUrl}/subscription`);
       res.json({ url: session.url });
-    } catch (error) {
-      console.error("Error creating billing portal session:", error);
+    } catch {
       res.status(500).json({ message: "Failed to create billing portal session" });
     }
   });

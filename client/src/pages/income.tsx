@@ -93,13 +93,45 @@ export default function Income() {
           variant: "destructive",
         });
         setTimeout(() => {
-          window.location.href = "/api/login";
+          window.location.href = "/";
         }, 500);
         return;
       }
       toast({
         title: "Error",
         description: "Failed to add income source. Please try again.",
+        variant: "destructive",
+      });
+    },
+  });
+
+  const toggleActiveMutation = useMutation({
+    mutationFn: async ({ id, isActive }: { id: string; isActive: boolean }) => {
+      await apiRequest("PATCH", `/api/income/${id}`, { isActive });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/income"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/dashboard"] });
+      toast({
+        title: "Income source updated",
+        description: "Active status has been changed.",
+      });
+    },
+    onError: (error: Error) => {
+      if (isUnauthorizedError(error)) {
+        toast({
+          title: "Unauthorized",
+          description: "You are logged out. Logging in again...",
+          variant: "destructive",
+        });
+        setTimeout(() => {
+          window.location.href = "/";
+        }, 500);
+        return;
+      }
+      toast({
+        title: "Error",
+        description: "Failed to update income source.",
         variant: "destructive",
       });
     },
@@ -125,7 +157,7 @@ export default function Income() {
           variant: "destructive",
         });
         setTimeout(() => {
-          window.location.href = "/api/login";
+          window.location.href = "/";
         }, 500);
         return;
       }
@@ -340,7 +372,12 @@ export default function Income() {
                     </p>
                     <p className="text-sm text-muted-foreground capitalize">{source.frequency}</p>
                   </div>
-                  <Badge variant={source.isActive ? "default" : "secondary"}>
+                  <Badge
+                    variant={source.isActive ? "default" : "secondary"}
+                    className="cursor-pointer select-none"
+                    onClick={() => toggleActiveMutation.mutate({ id: source.id, isActive: !source.isActive })}
+                    data-testid={`badge-active-${source.id}`}
+                  >
                     {source.isActive ? "Active" : "Inactive"}
                   </Badge>
                 </div>

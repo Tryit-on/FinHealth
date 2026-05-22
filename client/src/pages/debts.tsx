@@ -3,7 +3,7 @@ import { useQuery, useMutation } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { Plus, Trash2, AlertCircle } from "lucide-react";
+import { Plus, Trash2, AlertCircle, CheckCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
@@ -53,6 +53,8 @@ type DebtFormData = z.infer<typeof debtSchema>;
 
 export default function Debts() {
   const [isDialogOpen, setIsDialogOpen] = useState(false);
+  const [updatingDebt, setUpdatingDebt] = useState<string | null>(null);
+  const [updateBalance, setUpdateBalance] = useState("");
   const { toast } = useToast();
 
   const { data: debts, isLoading } = useQuery<Debt[]>({
@@ -101,13 +103,47 @@ export default function Debts() {
           variant: "destructive",
         });
         setTimeout(() => {
-          window.location.href = "/api/login";
+          window.location.href = "/";
         }, 500);
         return;
       }
       toast({
         title: "Error",
         description: "Failed to add debt. Please try again.",
+        variant: "destructive",
+      });
+    },
+  });
+
+  const updateMutation = useMutation({
+    mutationFn: async ({ id, data }: { id: string; data: Record<string, unknown> }) => {
+      await apiRequest("PATCH", `/api/debts/${id}`, data);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/debts"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/dashboard"] });
+      setUpdatingDebt(null);
+      setUpdateBalance("");
+      toast({
+        title: "Debt updated",
+        description: "The debt has been updated.",
+      });
+    },
+    onError: (error: Error) => {
+      if (isUnauthorizedError(error)) {
+        toast({
+          title: "Unauthorized",
+          description: "You are logged out. Logging in again...",
+          variant: "destructive",
+        });
+        setTimeout(() => {
+          window.location.href = "/";
+        }, 500);
+        return;
+      }
+      toast({
+        title: "Error",
+        description: "Failed to update debt.",
         variant: "destructive",
       });
     },
@@ -133,7 +169,7 @@ export default function Debts() {
           variant: "destructive",
         });
         setTimeout(() => {
-          window.location.href = "/api/login";
+          window.location.href = "/";
         }, 500);
         return;
       }
@@ -418,6 +454,58 @@ export default function Debts() {
                         </div>
                       )}
                     </div>
+
+                    {updatingDebt === debt.id ? (
+                      <div className="flex gap-2 pt-2">
+                        <Input
+                          type="number"
+                          step="0.01"
+                          placeholder="New balance"
+                          value={updateBalance}
+                          onChange={(e) => setUpdateBalance(e.target.value)}
+                          className="flex-1"
+                          data-testid={`input-update-balance-${debt.id}`}
+                        />
+                        <Button
+                          size="sm"
+                          onClick={() => {
+                            if (updateBalance && !isNaN(Number(updateBalance))) {
+                              updateMutation.mutate({ id: debt.id, data: { currentBalance: updateBalance } });
+                            }
+                          }}
+                          disabled={updateMutation.isPending}
+                          data-testid={`button-save-balance-${debt.id}`}
+                        >
+                          Save
+                        </Button>
+                        <Button size="sm" variant="outline" onClick={() => { setUpdatingDebt(null); setUpdateBalance(""); }}>
+                          Cancel
+                        </Button>
+                      </div>
+                    ) : (
+                      <div className="flex gap-2 pt-2">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="flex-1"
+                          onClick={() => { setUpdatingDebt(debt.id); setUpdateBalance(debt.currentBalance.toString()); }}
+                          data-testid={`button-update-balance-${debt.id}`}
+                        >
+                          Update Balance
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => updateMutation.mutate({ id: debt.id, data: { isPaidOff: true, currentBalance: "0" } })}
+                          disabled={updateMutation.isPending}
+                          className="text-green-600 border-green-600 hover:bg-green-50 dark:hover:bg-green-900/20"
+                          data-testid={`button-mark-paid-${debt.id}`}
+                        >
+                          <CheckCircle className="h-3 w-3 mr-1" />
+                          Paid Off
+                        </Button>
+                      </div>
+                    )}
                   </CardContent>
                 </Card>
               );

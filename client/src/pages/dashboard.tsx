@@ -1,14 +1,24 @@
 import { useQuery } from "@tanstack/react-query";
+import { Link } from "wouter";
 import { MetricCard } from "@/components/metric-card";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { formatCurrency } from "@/lib/utils";
 import {
   TrendingUp,
   TrendingDown,
-  DollarSign,
+  PoundSterling,
   Target,
   PieChart,
   AlertCircle,
+  PiggyBank,
+  Briefcase,
+  Lightbulb,
+  AlertTriangle,
+  FileText,
+  Receipt,
+  ChevronRight,
 } from "lucide-react";
 import {
   BarChart,
@@ -35,52 +45,138 @@ interface DashboardData {
   netWorthHistory: { month: string; netWorth: number }[];
 }
 
+interface Insight {
+  id: string;
+  type: string;
+  title: string;
+  description: string;
+  severity: "info" | "warning";
+  actionUrl?: string;
+  actionLabel?: string;
+}
+
+interface InsightsData {
+  insights: Insight[];
+}
+
+const INSIGHT_ICONS: Record<string, React.ElementType> = {
+  isa: PiggyBank,
+  pension: Briefcase,
+  savings: PoundSterling,
+  bills: Receipt,
+  debt: AlertTriangle,
+};
+
+function InsightCard({ insight }: { insight: Insight }) {
+  const Icon = INSIGHT_ICONS[insight.type] ?? Lightbulb;
+  const isWarning = insight.severity === "warning";
+
+  return (
+    <div className={`flex items-start gap-4 p-4 rounded-lg border ${
+      isWarning
+        ? "border-amber-200 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/30"
+        : "border-blue-200 bg-blue-50 dark:border-blue-800 dark:bg-blue-950/30"
+    }`}>
+      <div className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${
+        isWarning
+          ? "bg-amber-100 dark:bg-amber-900/50 text-amber-700 dark:text-amber-300"
+          : "bg-blue-100 dark:bg-blue-900/50 text-blue-700 dark:text-blue-300"
+      }`}>
+        <Icon className="h-4 w-4" />
+      </div>
+      <div className="flex-1 min-w-0">
+        <p className={`text-sm font-semibold ${
+          isWarning ? "text-amber-900 dark:text-amber-200" : "text-blue-900 dark:text-blue-200"
+        }`}>{insight.title}</p>
+        <p className="text-xs text-muted-foreground mt-0.5 leading-relaxed">{insight.description}</p>
+        {insight.actionUrl && insight.actionLabel && (
+          <Link href={insight.actionUrl}>
+            <Button
+              variant="ghost"
+              size="sm"
+              className={`h-auto px-0 py-0 mt-1 text-xs font-medium hover:bg-transparent ${
+                isWarning ? "text-amber-700 dark:text-amber-300" : "text-blue-700 dark:text-blue-300"
+              }`}
+            >
+              {insight.actionLabel} <ChevronRight className="h-3 w-3 ml-0.5" />
+            </Button>
+          </Link>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export default function Dashboard() {
   const { data, isLoading } = useQuery<DashboardData>({
     queryKey: ["/api/dashboard"],
   });
 
+  const { data: insightsData, isLoading: insightsLoading } = useQuery<InsightsData>({
+    queryKey: ["/api/dashboard/insights"],
+  });
+
   const CHART_COLORS = ["hsl(var(--chart-1))", "hsl(var(--chart-2))", "hsl(var(--chart-3))", "hsl(var(--chart-4))", "hsl(var(--chart-5))"];
+  const insights = insightsData?.insights ?? [];
 
   return (
     <div className="space-y-8">
       {/* Page Header */}
       <div>
         <h1 className="text-4xl font-bold tracking-tight mb-2">Financial Overview</h1>
-        <p className="text-muted-foreground">
-          Track your financial health at a glance
-        </p>
+        <p className="text-muted-foreground">Track your financial health at a glance</p>
       </div>
+
+      {/* UK Insight Cards */}
+      {(insightsLoading || insights.length > 0) && (
+        <div>
+          <div className="flex items-center gap-2 mb-3">
+            <Lightbulb className="h-4 w-4 text-muted-foreground" />
+            <h2 className="text-sm font-semibold text-muted-foreground uppercase tracking-wide">UK Finance Insights</h2>
+          </div>
+          {insightsLoading ? (
+            <div className="grid gap-3 md:grid-cols-2">
+              {[1, 2].map(i => <Skeleton key={i} className="h-24 w-full rounded-lg" />)}
+            </div>
+          ) : (
+            <div className="grid gap-3 md:grid-cols-2">
+              {insights.map(insight => (
+                <InsightCard key={insight.id} insight={insight} />
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Metric Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
         <MetricCard
-          title="Total Income"
-          value={data?.totalIncome ? `$${data.totalIncome.toLocaleString()}` : "$0"}
-          subtitle="Monthly"
+          title="Monthly Income"
+          value={formatCurrency(data?.totalIncome ?? 0)}
+          subtitle="This month"
           icon={TrendingUp}
           isLoading={isLoading}
           testId="card-total-income"
         />
         <MetricCard
-          title="Total Expenses"
-          value={data?.totalExpenses ? `$${data.totalExpenses.toLocaleString()}` : "$0"}
-          subtitle="Monthly"
+          title="Monthly Expenses"
+          value={formatCurrency(data?.totalExpenses ?? 0)}
+          subtitle="This month"
           icon={TrendingDown}
           isLoading={isLoading}
           testId="card-total-expenses"
         />
         <MetricCard
           title="Net Worth"
-          value={data?.netWorth ? `$${data.netWorth.toLocaleString()}` : "$0"}
-          subtitle="Assets - Liabilities"
-          icon={DollarSign}
+          value={formatCurrency(data?.netWorth ?? 0)}
+          subtitle="Assets minus liabilities"
+          icon={PoundSterling}
           isLoading={isLoading}
           testId="card-net-worth"
         />
         <MetricCard
           title="Active Goals"
-          value={data?.activeGoalsCount?.toString() || "0"}
+          value={data?.activeGoalsCount?.toString() ?? "0"}
           subtitle="In progress"
           icon={Target}
           isLoading={isLoading}
@@ -117,7 +213,7 @@ export default function Dashboard() {
                       <Cell key={`cell-${index}`} fill={CHART_COLORS[index % CHART_COLORS.length]} />
                     ))}
                   </Pie>
-                  <Tooltip formatter={(value: number) => `$${value.toLocaleString()}`} />
+                  <Tooltip formatter={(value: number) => formatCurrency(value)} />
                 </RePieChart>
               </ResponsiveContainer>
             ) : (
@@ -147,8 +243,8 @@ export default function Dashboard() {
                   <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
                   <XAxis dataKey="month" stroke="hsl(var(--muted-foreground))" fontSize={12} />
                   <YAxis stroke="hsl(var(--muted-foreground))" fontSize={12} />
-                  <Tooltip 
-                    formatter={(value: number) => [`$${value.toLocaleString()}`, "Net Worth"]}
+                  <Tooltip
+                    formatter={(value: number) => [formatCurrency(value), "Net Worth"]}
                     contentStyle={{
                       backgroundColor: "hsl(var(--card))",
                       border: "1px solid hsl(var(--border))",
@@ -191,7 +287,7 @@ export default function Dashboard() {
                 >
                   <div className="flex items-center gap-3">
                     <div className={`flex h-10 w-10 items-center justify-center rounded-lg ${
-                      transaction.type === "income" 
+                      transaction.type === "income"
                         ? "bg-green-100 dark:bg-green-900/20 text-green-600 dark:text-green-500"
                         : "bg-red-100 dark:bg-red-900/20 text-red-600 dark:text-red-500"
                     }`}>
@@ -204,14 +300,14 @@ export default function Dashboard() {
                     <div>
                       <p className="font-medium">{transaction.description}</p>
                       <p className="text-sm text-muted-foreground">
-                        {new Date(transaction.date).toLocaleDateString()}
+                        {new Date(transaction.date).toLocaleDateString("en-GB")}
                       </p>
                     </div>
                   </div>
                   <div className={`font-mono text-lg font-semibold ${
                     transaction.type === "income" ? "text-green-600 dark:text-green-500" : "text-red-600 dark:text-red-500"
                   }`}>
-                    {transaction.type === "income" ? "+" : "-"}${Math.abs(transaction.amount).toLocaleString()}
+                    {transaction.type === "income" ? "+" : "-"}{formatCurrency(Math.abs(transaction.amount))}
                   </div>
                 </div>
               ))}

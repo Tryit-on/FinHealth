@@ -18,6 +18,9 @@ import Debts from "@/pages/debts";
 import Assets from "@/pages/assets";
 import Bills from "@/pages/bills";
 import BankAccounts from "@/pages/bank-accounts";
+import IsaTracker from "@/pages/isa-tracker";
+import PensionTracker from "@/pages/pension-tracker";
+import TaxSummary from "@/pages/tax-summary";
 import Advisor from "@/pages/advisor";
 import Reports from "@/pages/reports";
 import Subscription from "@/pages/subscription";
@@ -27,12 +30,7 @@ function Router() {
   const { isAuthenticated, isLoading } = useAuth();
 
   if (isLoading || !isAuthenticated) {
-    return (
-      <Switch>
-        <Route path="/" component={Landing} />
-        <Route component={NotFound} />
-      </Switch>
-    );
+    return <Landing />;
   }
 
   return (
@@ -46,6 +44,9 @@ function Router() {
       <Route path="/assets" component={Assets} />
       <Route path="/bills" component={Bills} />
       <Route path="/bank-accounts" component={BankAccounts} />
+      <Route path="/isa-tracker" component={IsaTracker} />
+      <Route path="/pension-tracker" component={PensionTracker} />
+      <Route path="/tax-summary" component={TaxSummary} />
       <Route path="/advisor" component={Advisor} />
       <Route path="/reports" component={Reports} />
       <Route path="/subscription" component={Subscription} />
@@ -56,8 +57,7 @@ function Router() {
 
 function AppContent() {
   const { isAuthenticated, isLoading } = useAuth();
-  
-  // Custom sidebar width for financial application
+
   const style = {
     "--sidebar-width": "16rem",
     "--sidebar-width-icon": "3rem",
@@ -75,7 +75,7 @@ function AppContent() {
           <header className="sticky top-0 z-50 flex items-center justify-between gap-2 p-3 border-b bg-background">
             <div className="flex items-center gap-2">
               <SidebarTrigger data-testid="button-sidebar-toggle" />
-              <span className="text-sm font-medium text-muted-foreground hidden sm:inline">FinHealth</span>
+              <span className="text-sm font-medium text-muted-foreground hidden sm:inline">FinHealth UK</span>
             </div>
             <div className="flex items-center gap-2">
               <NotificationsDropdown />
