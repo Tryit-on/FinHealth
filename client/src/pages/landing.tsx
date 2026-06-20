@@ -24,6 +24,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
+import { Link } from "wouter";
 import {
   TrendingUp,
   PiggyBank,
@@ -306,7 +307,7 @@ export default function Landing() {
               <p className="text-3xl font-bold mb-1">£0<span className="text-base font-normal text-muted-foreground">/month</span></p>
               <p className="text-sm text-muted-foreground mb-6">Forever free</p>
               <ul className="space-y-2 text-sm mb-6">
-                {["1 bank connection", "90-day transaction history", "Budgeting & expense tracking", "ISA allowance tracker"].map(f => (
+                {["Up to 3 bank connections", "90-day transaction history", "Budgeting & expense tracking", "ISA allowance tracker"].map(f => (
                   <li key={f} className="flex items-center gap-2"><CheckCircle2 className="h-4 w-4 text-green-500 flex-shrink-0" />{f}</li>
                 ))}
               </ul>
@@ -424,6 +425,16 @@ export default function Landing() {
                   <Button type="submit" className="w-full" disabled={loginMutation.isPending}>
                     {loginMutation.isPending ? "Logging in..." : "Log In"}
                   </Button>
+                  <div className="text-center">
+                    <Link href="/forgot-password">
+                      <span
+                        className="text-xs text-muted-foreground underline-offset-4 hover:underline cursor-pointer"
+                        onClick={() => setDialogOpen(false)}
+                      >
+                        Forgot your password?
+                      </span>
+                    </Link>
+                  </div>
                 </form>
               </Form>
             </TabsContent>

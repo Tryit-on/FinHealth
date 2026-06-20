@@ -3,8 +3,11 @@ import { Strategy as LocalStrategy } from "passport-local";
 import session from "express-session";
 import connectPg from "connect-pg-simple";
 import bcrypt from "bcrypt";
+import crypto from "crypto";
 import type { Express, RequestHandler } from "express";
 import { storage } from "./storage";
+import { sendEmail, passwordResetEmail } from "./email";
+import { sendInsightEmailsForUser } from "./emailNotifier";
 
 declare global {
   namespace Express {
@@ -117,6 +120,8 @@ export async function setupAuth(app: Express) {
       req.login(user, (loginErr) => {
         if (loginErr) return next(loginErr);
         const { password: _, ...safeUser } = user as any;
+        // Fire-and-forget: send any pending insight emails (cooldown prevents spam)
+        sendInsightEmailsForUser(user.id).catch(() => {});
         res.json(safeUser);
       });
     })(req, res, next);
@@ -126,6 +131,51 @@ export async function setupAuth(app: Express) {
     req.logout(() => {
       res.json({ message: "Logged out" });
     });
+  });
+
+  app.post("/api/auth/forgot-password", async (req, res) => {
+    try {
+      const { email } = req.body;
+      if (!email) return res.status(400).json({ message: "Email is required" });
+
+      const user = await storage.getUserByEmail(email);
+      // Always respond 200 to prevent email enumeration
+      if (!user) return res.json({ message: "If that email exists, a reset link has been sent" });
+
+      const token = crypto.randomBytes(32).toString("hex");
+      const expiry = new Date(Date.now() + 60 * 60 * 1000); // 1 hour
+      await storage.setPasswordResetToken(user.id, token, expiry);
+
+      const baseUrl = process.env.APP_URL || `${req.protocol}://${req.get("host")}`;
+      const resetUrl = `${baseUrl}/reset-password?token=${token}`;
+      await sendEmail(user.email!, "Reset your FinHealth UK password", passwordResetEmail(user.firstName, resetUrl));
+
+      res.json({ message: "If that email exists, a reset link has been sent" });
+    } catch (error) {
+      console.error("Forgot password error:", error);
+      res.status(500).json({ message: "Failed to process request" });
+    }
+  });
+
+  app.post("/api/auth/reset-password", async (req, res) => {
+    try {
+      const { token, password } = req.body;
+      if (!token || !password) return res.status(400).json({ message: "Token and password are required" });
+      if (password.length < 8) return res.status(400).json({ message: "Password must be at least 8 characters" });
+
+      const user = await storage.getUserByResetToken(token);
+      if (!user || !user.resetTokenExpiry || user.resetTokenExpiry < new Date()) {
+        return res.status(400).json({ message: "Reset link is invalid or has expired" });
+      }
+
+      const hashedPassword = await bcrypt.hash(password, 12);
+      await storage.clearPasswordResetToken(user.id, hashedPassword);
+
+      res.json({ message: "Password updated successfully. You can now log in." });
+    } catch (error) {
+      console.error("Reset password error:", error);
+      res.status(500).json({ message: "Failed to reset password" });
+    }
   });
 }
 
