@@ -43,6 +43,8 @@ export const users = pgTable("users", {
   isSelfEmployed: boolean("is_self_employed").default(false).notNull(),
   isScottish: boolean("is_scottish").default(false).notNull(),
   grossIncome: numeric("gross_income", { precision: 12, scale: 2 }),
+  resetToken: text("reset_token"),
+  resetTokenExpiry: timestamp("reset_token_expiry"),
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
 });
@@ -348,6 +350,7 @@ export const notifications = pgTable("notifications", {
   message: text("message").notNull(),
   isRead: boolean("is_read").default(false).notNull(),
   relatedEntityId: varchar("related_entity_id"),
+  emailedAt: timestamp("emailed_at"),
   createdAt: timestamp("created_at").defaultNow(),
 });
 

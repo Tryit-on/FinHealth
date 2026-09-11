@@ -104,6 +104,37 @@ export class DatabaseStorage {
     return updated;
   }
 
+  async setPasswordResetToken(userId: string, token: string, expiry: Date): Promise<void> {
+    await db.update(users).set({ resetToken: token, resetTokenExpiry: expiry, updatedAt: new Date() }).where(eq(users.id, userId));
+  }
+
+  async getUserByResetToken(token: string): Promise<User | undefined> {
+    const [user] = await db.select().from(users).where(eq(users.resetToken, token));
+    return user;
+  }
+
+  async clearPasswordResetToken(userId: string, newHashedPassword: string): Promise<void> {
+    await db.update(users).set({ resetToken: null, resetTokenExpiry: null, password: newHashedPassword, updatedAt: new Date() }).where(eq(users.id, userId));
+  }
+
+  async getAllUsers(): Promise<User[]> {
+    return await db.select().from(users);
+  }
+
+  async upsertEmailedNotification(userId: string, type: string, message: string): Promise<void> {
+    const existing = await db.select().from(notifications).where(and(eq(notifications.userId, userId), eq(notifications.type, type))).orderBy(desc(notifications.createdAt)).limit(1);
+    if (existing.length > 0) {
+      await db.update(notifications).set({ emailedAt: new Date(), message }).where(eq(notifications.id, existing[0].id));
+    } else {
+      await db.insert(notifications).values({ userId, type, message, isRead: false, emailedAt: new Date() });
+    }
+  }
+
+  async getLastEmailedAt(userId: string, type: string): Promise<Date | null> {
+    const [row] = await db.select().from(notifications).where(and(eq(notifications.userId, userId), eq(notifications.type, type))).orderBy(desc(notifications.emailedAt)).limit(1);
+    return row?.emailedAt ?? null;
+  }
+
   async updateUserTaxProfile(userId: string, data: { grossIncome?: number | null; isScottish?: boolean; isSelfEmployed?: boolean }): Promise<User> {
     const [updated] = await db.update(users).set({
       ...(data.grossIncome !== undefined && { grossIncome: data.grossIncome?.toString() }),
@@ -318,6 +349,11 @@ export class DatabaseStorage {
 
   async deleteTruelayerConnection(id: string, userId: string): Promise<void> {
     await db.delete(truelayerConnections).where(and(eq(truelayerConnections.id, id), eq(truelayerConnections.userId, userId)));
+  }
+
+  async countTruelayerConnections(userId: string): Promise<number> {
+    const rows = await db.select().from(truelayerConnections).where(eq(truelayerConnections.userId, userId));
+    return rows.length;
   }
 
   // ============================================================================

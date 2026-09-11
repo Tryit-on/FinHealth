@@ -670,7 +670,20 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // TRUELAYER OPEN BANKING ROUTES
   // ============================================================================
 
-  app.get('/api/truelayer/auth-url', isAuthenticated, requiresPlus, async (req: any, res) => {
+  const FREE_BANK_LIMIT = 3;
+
+  async function requiresBankSlot(req: any, res: any, next: any) {
+    const status = req.user?.subscriptionStatus;
+    if (status === "active" || status === "trialing") return next();
+    const connections = await storage.countTruelayerConnections(req.user.id);
+    if (connections < FREE_BANK_LIMIT) return next();
+    return res.status(403).json({
+      message: `Free accounts can connect up to ${FREE_BANK_LIMIT} banks. Upgrade to Plus for unlimited connections.`,
+      code: "BANK_LIMIT_REACHED",
+    });
+  }
+
+  app.get('/api/truelayer/auth-url', isAuthenticated, requiresBankSlot, async (req: any, res) => {
     try {
       const { url, codeVerifier } = generateAuthUrl();
       req.session.truelayerCodeVerifier = codeVerifier;
@@ -746,7 +759,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post('/api/truelayer/sync', isAuthenticated, requiresPlus, async (req: any, res) => {
+  app.post('/api/truelayer/sync', isAuthenticated, async (req: any, res) => {
     try {
       const userId = req.user.id;
       const accounts = await storage.getLinkedAccounts(userId);

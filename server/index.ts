@@ -1,9 +1,11 @@
 import express, { type Request, Response, NextFunction } from "express";
 import helmet from "helmet";
 import rateLimit from "express-rate-limit";
+import cron from "node-cron";
 import { registerRoutes } from "./routes";
 import { setupVite, serveStatic, log } from "./vite";
 import { WebhookHandlers } from './webhookHandlers';
+import { sendInsightEmailsForAllUsers } from "./emailNotifier";
 
 const app = express();
 
@@ -94,6 +96,12 @@ app.use((req, res, next) => {
 
 (async () => {
   const server = await registerRoutes(app);
+
+  // Daily insight email digest — runs at 09:00 UK time every day
+  cron.schedule("0 9 * * *", () => {
+    log("Running daily insight email digest");
+    sendInsightEmailsForAllUsers();
+  }, { timezone: "Europe/London" });
 
   app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
     const status = err.status || err.statusCode || 500;
