@@ -1,3 +1,4 @@
+import { FAQS } from "@shared/aeo-content";
 import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
@@ -339,12 +340,7 @@ export default function Landing() {
           <div className="max-w-2xl mx-auto">
             <h2 className="text-2xl font-bold text-center mb-8">Frequently asked questions</h2>
             <div className="space-y-6">
-              {[
-                { q: "Is my data safe?", a: "Yes. We use TrueLayer — an FCA-authorised Open Banking provider — to connect to your bank. We never see or store your banking credentials. Your access tokens are encrypted with AES-256." },
-                { q: "Which UK banks are supported?", a: "Barclays, HSBC, Lloyds, NatWest, Monzo, Starling, Nationwide, Santander, Halifax, First Direct, TSB, Metro Bank, Co-operative Bank, Virgin Money, and more via TrueLayer." },
-                { q: "Is this financial advice?", a: "No. FinHealth UK is not FCA-authorised to give regulated financial advice. Our AI Advisor provides general financial information only. For regulated advice, visit unbiased.co.uk." },
-                { q: "How is this different from my bank's app?", a: "Your bank's app only shows that bank. FinHealth UK aggregates all your accounts, tracks ISAs and pensions separately, calculates your UK tax position, and gives you a complete picture of your financial health." },
-              ].map(({ q, a }) => (
+              {FAQS.map(({ q, a }) => (
                 <div key={q} className="border-b pb-6 last:border-0">
                   <h3 className="font-semibold mb-2">{q}</h3>
                   <p className="text-sm text-muted-foreground">{a}</p>

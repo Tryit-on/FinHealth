@@ -35,7 +35,7 @@ async function seedProducts() {
   await stripe.prices.create({
     product: freeProduct.id,
     unit_amount: 0,
-    currency: 'usd',
+    currency: 'gbp',
     recurring: { interval: 'month' },
     metadata: { plan: 'free_monthly' },
   });
@@ -63,7 +63,7 @@ async function seedProducts() {
   const proMonthly = await stripe.prices.create({
     product: proProduct.id,
     unit_amount: 999,
-    currency: 'usd',
+    currency: 'gbp',
     recurring: { interval: 'month' },
     metadata: { plan: 'pro_monthly' },
   });
@@ -72,7 +72,7 @@ async function seedProducts() {
   const proYearly = await stripe.prices.create({
     product: proProduct.id,
     unit_amount: 7999,
-    currency: 'usd',
+    currency: 'gbp',
     recurring: { interval: 'year' },
     metadata: { plan: 'pro_yearly' },
   });
@@ -100,7 +100,7 @@ async function seedProducts() {
   const premiumMonthly = await stripe.prices.create({
     product: premiumProduct.id,
     unit_amount: 2499,
-    currency: 'usd',
+    currency: 'gbp',
     recurring: { interval: 'month' },
     metadata: { plan: 'premium_monthly' },
   });
@@ -109,7 +109,7 @@ async function seedProducts() {
   const premiumYearly = await stripe.prices.create({
     product: premiumProduct.id,
     unit_amount: 19999,
-    currency: 'usd',
+    currency: 'gbp',
     recurring: { interval: 'year' },
     metadata: { plan: 'premium_yearly' },
   });

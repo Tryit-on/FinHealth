@@ -4,6 +4,7 @@ import rateLimit from "express-rate-limit";
 import cron from "node-cron";
 import { registerRoutes } from "./routes";
 import { setupVite, serveStatic, log } from "./vite";
+import { registerSeoRoutes } from "./seo";
 import { WebhookHandlers } from './webhookHandlers';
 import { sendInsightEmailsForAllUsers } from "./emailNotifier";
 
@@ -109,6 +110,9 @@ app.use((req, res, next) => {
     res.status(status).json({ message });
     throw err;
   });
+
+  // robots.txt, sitemap.xml, llms.txt (must precede the SPA catch-all)
+  registerSeoRoutes(app);
 
   if (app.get("env") === "development") {
     await setupVite(app, server);

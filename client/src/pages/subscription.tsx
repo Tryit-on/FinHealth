@@ -52,9 +52,12 @@ function parseFeatures(metadata: { features?: string } | null): string[] {
   }
 }
 
-function formatPrice(amount: number, interval: string) {
-  const price = (amount / 100).toFixed(2);
-  return `$${price}/${interval === "month" ? "mo" : "yr"}`;
+function formatMoney(amount: number, currency: string) {
+  return new Intl.NumberFormat("en-GB", { style: "currency", currency: currency.toUpperCase() }).format(amount / 100);
+}
+
+function formatPrice(amount: number, interval: string, currency = "gbp") {
+  return `${formatMoney(amount, currency)}/${interval === "month" ? "mo" : "yr"}`;
 }
 
 export default function Subscription() {
@@ -299,7 +302,7 @@ export default function Subscription() {
                       <span className="text-4xl font-bold font-mono" data-testid={`text-price-${tier}`}>
                         {selectedPrice.unit_amount === 0
                           ? "Free"
-                          : `$${(selectedPrice.unit_amount / 100).toFixed(2)}`}
+                          : formatMoney(selectedPrice.unit_amount, selectedPrice.currency)}
                       </span>
                       {selectedPrice.unit_amount > 0 && (
                         <span className="text-muted-foreground ml-1">
