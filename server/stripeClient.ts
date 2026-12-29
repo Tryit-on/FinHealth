@@ -4,7 +4,7 @@ let _stripe: Stripe | null = null;
 
 function getStripeClient(): Stripe {
   if (!_stripe) {
-    _stripe = new Stripe(process.env.STRIPE_SECRET_KEY!, {
+    _stripe = new Stripe(process.env.STRIPE_SECRET_KEY || "sk_not_configured", {
       apiVersion: '2025-11-17.clover' as any,
     });
   }

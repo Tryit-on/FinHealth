@@ -1,6 +1,6 @@
 import OpenAI from "openai";
 
-const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY || "not-configured" });
 
 const FCA_DISCLAIMER = "\n\n---\n*This is general financial information, not regulated financial advice. FinHealth UK is not FCA-authorised. For regulated advice, visit [unbiased.co.uk](https://www.unbiased.co.uk).*";
 
