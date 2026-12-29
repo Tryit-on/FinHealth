@@ -28,8 +28,21 @@ export function serveStatic(app: Express) {
 
   const indexHtml = fs.readFileSync(path.resolve(distPath, "index.html"), "utf-8");
 
-  // fall through to index.html if the file doesn't exist
+  // Known app routes get the SPA. Signed-in routes are kept out of search; anything else is a real 404.
+  const APP_ROUTES = new Set([
+    "/income", "/expenses", "/budgets", "/goals", "/debts", "/assets", "/bills", "/bank-accounts",
+    "/isa-tracker", "/pension-tracker", "/tax-summary", "/advisor", "/reports", "/subscription",
+    "/forgot-password", "/reset-password", "/dashboard",
+  ]);
   app.use("*", (req, res) => {
-    res.status(200).set({ "Content-Type": "text/html" }).end(renderIndexHtml(indexHtml, siteOrigin(req)));
+    const route = req.originalUrl.split("?")[0].replace(/\/+$/, "") || "/";
+    let html = renderIndexHtml(indexHtml, siteOrigin(req));
+    if (route !== "/") {
+      html = html
+        .replace(/<meta name="robots" content="[^"]*" \/>/, '<meta name="robots" content="noindex" />')
+        .replace(/<link rel="canonical"[^>]*>/, "");
+    }
+    const status = route === "/" || APP_ROUTES.has(route) ? 200 : 404;
+    res.status(status).set({ "Content-Type": "text/html" }).end(html);
   });
 }

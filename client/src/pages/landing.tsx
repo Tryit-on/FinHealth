@@ -160,18 +160,18 @@ export default function Landing() {
       {/* Header */}
       <header className="border-b sticky top-0 z-50 bg-background">
         <div className="container mx-auto px-4 py-4 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+          <div className="flex items-center gap-2 sm:gap-3">
+            <div className="hidden sm:flex h-10 w-10 items-center justify-center rounded-lg bg-primary text-primary-foreground">
               <TrendingUp className="h-6 w-6" />
             </div>
             <div>
-              <span className="text-xl font-bold">FinHealth UK</span>
-              <Badge variant="secondary" className="ml-2 text-xs">Beta</Badge>
+              <span className="text-lg sm:text-xl font-bold whitespace-nowrap">FinHealth UK</span>
+              <Badge variant="secondary" className="ml-2 text-xs hidden sm:inline-flex">Beta</Badge>
             </div>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-1 sm:gap-3">
             <Button variant="ghost" onClick={openLogin} data-testid="button-login">Log In</Button>
-            <Button onClick={openRegister} data-testid="button-get-started-header">Get Started Free</Button>
+            <Button onClick={openRegister} data-testid="button-get-started-header">Sign up<span className="hidden sm:inline">&nbsp;free</span></Button>
           </div>
         </div>
       </header>
@@ -181,7 +181,7 @@ export default function Landing() {
         <div className="absolute inset-0 bg-gradient-to-br from-primary/5 via-background to-background" />
         <div className="relative container mx-auto px-4 py-20 md:py-28">
           <div className="max-w-4xl mx-auto text-center">
-            <Badge variant="outline" className="mb-4 text-sm px-3 py-1">
+            <Badge variant="outline" className="mb-4 text-sm px-3 py-1 max-w-full whitespace-normal text-center">
               Finally — a personal finance app that knows what a LISA is
             </Badge>
             <h1 className="text-4xl md:text-6xl font-bold tracking-tight mb-6">
@@ -189,7 +189,7 @@ export default function Landing() {
               <span className="text-primary">built for how the UK actually works</span>
             </h1>
             <p className="text-lg md:text-xl text-muted-foreground mb-8 max-w-2xl mx-auto">
-              Connect every major UK bank via Open Banking. Track ISAs, pensions, tax year spending, and HMRC deadlines — all in one place. No US tax advice. No dollar signs.
+              Track ISAs, pensions, tax year spending, and HMRC deadlines — all in one place. Open Banking connections are coming soon. No US tax advice. No dollar signs.
             </p>
             <div className="flex flex-col sm:flex-row gap-3 justify-center">
               <Button size="lg" onClick={openRegister} data-testid="button-get-started" className="text-base px-8 py-6 h-auto">
@@ -208,7 +208,7 @@ export default function Landing() {
       <section className="border-y bg-muted/30">
         <div className="container mx-auto px-4 py-8">
           <p className="text-center text-sm text-muted-foreground mb-6 font-medium uppercase tracking-wider">
-            Connects with all major UK banks
+            Bank connections coming soon
           </p>
           <div className="flex flex-wrap justify-center gap-3">
             {supportedBanks.map(bank => (
@@ -299,7 +299,7 @@ export default function Landing() {
       <section className="container mx-auto px-4 py-16">
         <div className="text-center mb-12">
           <h2 className="text-3xl font-bold mb-4">Simple, honest pricing</h2>
-          <p className="text-muted-foreground">Less than a coffee. No hidden fees.</p>
+          <p className="text-muted-foreground">Free during the beta. Paid plans are not on sale yet.</p>
         </div>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6 max-w-3xl mx-auto">
           <Card>
@@ -319,7 +319,7 @@ export default function Landing() {
             <CardContent className="p-8">
               <div className="flex items-center justify-between mb-2">
                 <h3 className="text-xl font-bold">Plus</h3>
-                <Badge>Most popular</Badge>
+                <Badge>Coming soon</Badge>
               </div>
               <p className="text-3xl font-bold mb-1">£4.99<span className="text-base font-normal text-muted-foreground">/month</span></p>
               <p className="text-sm text-muted-foreground mb-6">or £39/year (save 35%)</p>
@@ -328,7 +328,7 @@ export default function Landing() {
                   <li key={f} className="flex items-center gap-2"><CheckCircle2 className="h-4 w-4 text-green-500 flex-shrink-0" />{f}</li>
                 ))}
               </ul>
-              <Button className="w-full" onClick={openRegister}>Start Free Trial</Button>
+              <Button className="w-full" onClick={openRegister}>Join the free beta</Button>
             </CardContent>
           </Card>
         </div>
@@ -357,7 +357,7 @@ export default function Landing() {
           <CardContent className="p-8 md:p-12 text-center">
             <h2 className="text-3xl font-bold mb-4">Ready to take control of your UK finances?</h2>
             <p className="text-primary-foreground/90 mb-6 max-w-2xl mx-auto">
-              Join thousands of UK users who finally have a dashboard that understands the tax year, ISA allowances, and how British money actually works.
+              Get a dashboard that understands the tax year, ISA allowances, and how British money actually works.
             </p>
             <Button size="lg" variant="secondary" onClick={openRegister} data-testid="button-cta-register" className="text-base px-8 py-6 h-auto">
               Start for Free — no card needed
@@ -378,9 +378,9 @@ export default function Landing() {
               FinHealth UK is not FCA-authorised. Nothing on this site constitutes regulated financial advice. For regulated advice, visit <strong>unbiased.co.uk</strong>.
             </div>
             <div className="flex gap-6 text-sm text-muted-foreground">
-              <a href="#" className="hover:text-foreground transition-colors">Privacy Policy</a>
-              <a href="#" className="hover:text-foreground transition-colors">Terms</a>
-              <a href="#" className="hover:text-foreground transition-colors">Contact</a>
+              <a href="/about" className="hover:text-foreground transition-colors">About</a>
+              <a href="/privacy" className="hover:text-foreground transition-colors">Privacy Policy</a>
+              <a href="/terms" className="hover:text-foreground transition-colors">Terms</a>
             </div>
           </div>
         </div>

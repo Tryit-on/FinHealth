@@ -133,6 +133,25 @@ export async function setupAuth(app: Express) {
     });
   });
 
+  app.delete("/api/auth/account", isAuthenticated, async (req: any, res) => {
+    try {
+      const user = await storage.getUser(req.user.id);
+      const password = String(req.body?.password ?? "");
+      if (!user?.password || !(await bcrypt.compare(password, user.password))) {
+        return res.status(403).json({ message: "Incorrect password" });
+      }
+      if (user.stripeSubscriptionId) {
+        const { stripe } = await import("./stripeClient");
+        await stripe.subscriptions.cancel(user.stripeSubscriptionId);
+      }
+      await storage.deleteUser(user.id); // related records cascade
+      req.logout(() => req.session.destroy(() => res.json({ message: "Account deleted" })));
+    } catch (err) {
+      console.error("Account deletion failed:", err);
+      res.status(500).json({ message: "Could not delete account" });
+    }
+  });
+
   app.post("/api/auth/forgot-password", async (req, res) => {
     try {
       const { email } = req.body;

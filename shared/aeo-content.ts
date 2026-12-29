@@ -6,7 +6,7 @@
 export const SITE_NAME = "FinHealth UK";
 
 export const SITE_DESCRIPTION =
-  "FinHealth UK is a personal finance dashboard built for the UK: connect UK banks via Open Banking, track ISA allowances, pensions, tax-year spending and HMRC deadlines, and get UK-specific AI guidance. Free to start, currently in beta.";
+  "A UK personal finance dashboard to track ISA allowances, pensions, tax-year spending and HMRC deadlines. Free beta.";
 
 export interface Faq {
   q: string;
@@ -17,7 +17,7 @@ export const FEATURES: { title: string; description: string }[] = [
   {
     title: "Open Banking Sync",
     description:
-      "Connect major UK banks via FCA-regulated Open Banking (powered by TrueLayer). Transactions and balances sync automatically and FinHealth never sees your bank login credentials.",
+      "Coming soon: connect UK banks via FCA-regulated Open Banking (powered by TrueLayer). Transactions and balances sync automatically and FinHealth never sees your bank login credentials.",
   },
   {
     title: "ISA Tracker",
@@ -37,7 +37,7 @@ export const FEATURES: { title: string; description: string }[] = [
   {
     title: "UK AI Advisor",
     description:
-      "AI financial guidance that understands UK products and rules such as ISA allowances, Help to Save, pension auto-enrolment and StepChange for debt.",
+      "Coming soon: AI financial guidance that understands UK products and rules such as ISA allowances, Help to Save, pension auto-enrolment and StepChange for debt.",
   },
   {
     title: "Private & Secure",
@@ -49,7 +49,7 @@ export const FEATURES: { title: string; description: string }[] = [
 export const FAQS: Faq[] = [
   {
     q: "What is FinHealth UK?",
-    a: "FinHealth UK is a personal finance dashboard built for how the UK works. It connects to UK banks through Open Banking and tracks spending, ISA allowances, pensions, tax-year figures and HMRC deadlines in one place, with AI guidance written for UK rules rather than US ones.",
+    a: "FinHealth UK is a personal finance dashboard built for how the UK works. It tracks spending, ISA allowances, pensions, tax-year figures and HMRC deadlines in one place. Bank connections and AI guidance are coming soon.",
   },
   {
     q: "Is FinHealth UK free?",
@@ -57,7 +57,7 @@ export const FAQS: Faq[] = [
   },
   {
     q: "Which UK banks can I connect?",
-    a: "Barclays, HSBC, Lloyds, NatWest, Monzo, Starling, Nationwide, Santander, Halifax, First Direct, TSB, Metro Bank, Co-operative Bank, Virgin Money, and more via TrueLayer.",
+    a: "Bank connections are not switched on yet. The banks planned are Barclays, HSBC, Lloyds, NatWest, Monzo, Starling, Nationwide, Santander, Halifax, First Direct, TSB, Metro Bank, Co-operative Bank, Virgin Money, and more via TrueLayer.",
   },
   {
     q: "Does FinHealth store my bank login details?",
@@ -77,10 +77,10 @@ export const FAQS: Faq[] = [
   },
   {
     q: "How is FinHealth UK different from my bank's app?",
-    a: "A bank's app only shows that bank. FinHealth UK aggregates all your accounts, tracks ISAs and pensions separately, calculates your UK tax position, and gives you a complete picture of your financial health.",
+    a: "A bank's app only shows that bank. FinHealth UK aggregates all your accounts, tracks ISAs and pensions separately, estimates your UK tax position, and gives you a complete picture of your financial health.",
   },
   {
     q: "Can I delete my data?",
-    a: "Yes. FinHealth is UK GDPR compliant and respects the right to erasure, so you can delete your data at any time.",
+    a: "Yes. FinHealth is UK GDPR compliant and respects the right to erasure, so you can delete your account and data at any time.",
   },
 ];

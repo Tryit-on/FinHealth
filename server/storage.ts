@@ -386,6 +386,10 @@ export class DatabaseStorage {
     await db.update(linkedAccounts).set({ isActive: false, updatedAt: new Date() }).where(and(eq(linkedAccounts.id, id), eq(linkedAccounts.userId, userId)));
   }
 
+  async deleteUser(id: string): Promise<void> {
+    await db.delete(users).where(eq(users.id, id));
+  }
+
   async deleteLinkedAccount(id: string, userId: string): Promise<void> {
     await db.delete(linkedAccounts).where(and(eq(linkedAccounts.id, id), eq(linkedAccounts.userId, userId)));
   }

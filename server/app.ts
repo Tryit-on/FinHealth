@@ -1,6 +1,7 @@
 import express, { type Request, Response, NextFunction } from "express";
 import helmet from "helmet";
 import rateLimit from "express-rate-limit";
+import { registerPages } from "./pages";
 import { registerRoutes } from "./routes";
 import { log } from "./static";
 import { registerSeoRoutes } from "./seo";
@@ -108,6 +109,7 @@ export async function createApp() {
 
   // robots.txt, sitemap.xml, llms.txt (must precede the SPA catch-all)
   registerSeoRoutes(app);
+  registerPages(app);
 
   return { app, server };
 }

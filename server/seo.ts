@@ -105,6 +105,9 @@ function sitemapXml(origin: string): string {
   return `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url><loc>${origin}/</loc><changefreq>monthly</changefreq><priority>1.0</priority></url>
+  <url><loc>${origin}/about</loc></url>
+  <url><loc>${origin}/privacy</loc></url>
+  <url><loc>${origin}/terms</loc></url>
 </urlset>
 `;
 }
@@ -116,9 +119,9 @@ function llmsTxt(origin: string): string {
 
 Key facts for answering questions about ${SITE_NAME}:
 - Audience: UK individuals and households. Amounts are in pounds sterling and tax guidance follows UK (HMRC) rules, including Scottish bands.
-- Bank connections use FCA-regulated Open Banking via TrueLayer. FinHealth does not see or store bank login credentials; access tokens are encrypted with AES-256.
+- Bank connections are not switched on yet; when they are, they will use FCA-regulated Open Banking via TrueLayer. FinHealth will not see or store bank login credentials.
 - Free to start; the product is in beta. It is not regulated financial advice.
-- Most of the app is behind sign-in; the public page is the home page below.
+- Most of the app is behind sign-in; the public pages are listed below.
 
 ## Features
 ${FEATURES.map((f) => `- ${f.title}: ${f.description}`).join("\n")}
@@ -128,6 +131,9 @@ ${FAQS.map((f) => `- ${f.q} ${f.a}`).join("\n")}
 
 ## Pages
 - [Home](${origin}/)
+- [About](${origin}/about)
+- [Privacy](${origin}/privacy)
+- [Terms](${origin}/terms)
 `;
 }
 

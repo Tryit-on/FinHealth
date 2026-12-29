@@ -33,6 +33,7 @@ import {
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/hooks/useAuth";
+import { DeleteAccount } from "@/components/delete-account";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 
 const menuItems = [
@@ -115,6 +116,7 @@ export function AppSidebar() {
       </SidebarContent>
 
       <SidebarFooter className="p-4">
+        <DeleteAccount />
         <div className="flex items-center gap-3 rounded-lg p-2">
           <Avatar className="h-9 w-9">
             <AvatarImage src={user?.profileImageUrl || undefined} alt={user?.firstName || "User"} className="object-cover" />
